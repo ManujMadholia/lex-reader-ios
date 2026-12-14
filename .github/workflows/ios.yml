@@ -8,6 +8,13 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write   # to publish the .ipa on the "latest" release
+
+defaults:
+  run:
+    shell: bash     # -eo pipefail, so a failed xcodebuild piped into tail still fails the step
+
 jobs:
   build:
     # Intel Macs: the arm64 macOS runners were never assigned to this repository (Dec 2026). The image carries Xcode 26.
@@ -47,6 +54,14 @@ jobs:
         with:
           name: LexReader-unsigned-ipa
           path: LexReader-unsigned.ipa
+      - name: Publish the .ipa on the "latest" release (private, like the repository)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest LexReader-unsigned.ipa --title "Lex Reader iOS (latest build)" \
+            --notes "Build $BUILD_NUMBER from ${GITHUB_SHA::7}. Install with SideStore or Sideloadly (see README)." --prerelease
 
       - name: Signed build to TestFlight
         if: env.ASC_KEY_ID != ''
