@@ -10,8 +10,8 @@ on:
 
 jobs:
   build:
-    # macos-15 has more hosted capacity than macos-26 and also carries Xcode 26 (picked below)
-    runs-on: macos-15
+    # Intel Macs: the arm64 macOS runners were never assigned to this repository (Dec 2026). The image carries Xcode 26.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
