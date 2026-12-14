@@ -841,7 +841,8 @@ const syncRepo = debounce(async () => {
     const r = await api.repoSync(S.path, repoRel(), buildNote(repo.kind));
     S.repoSynced = true;
     if (r.changed) status(`Synced to ${KIND_LABEL[repo.kind]}: ${repoRel()}`);
-    $('#btnOpenRepo').classList.remove('hidden');
+    // on iOS a plain Markdown folder has no app to open the note in, so the button only shows for Obsidian and Logseq
+    $('#btnOpenRepo').classList.toggle('hidden', !!window.LEX_IOS && repo.kind === 'folder');
   } catch (e) { status('Could not sync to notes repository: ' + e.message); }
 }, 800);
 function updateRepoButton() {
