@@ -1,0 +1,1076 @@
+// Lex Reader — renderer. PDF.js viewer + highlights/notes + law dictionary popup.
+// iOS build: same UI as the Windows app, with window.api provided by ios-bridge.js.
+import * as pdfjsLib from './pdfjs/build/pdf.mjs';
+const BASE = new URL('./', location.href).href;
+globalThis.pdfjsLib = pdfjsLib;
+const { EventBus, PDFViewer, PDFLinkService, PDFFindController, LinkTarget } = await import('./pdfjs/web/pdf_viewer.mjs');
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = BASE + 'pdfjs/build/pdf.worker.mjs';
+const api = window.api;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const COLORS = ['#fff176', '#a5d6a7', '#90caf9', '#f8bbd0', '#ffcc80'];
+const EDITOR_PREFIX = 'pdfjs_internal_editor_';
+
+// ---------------- state ----------------
+const S = {
+  path: null, info: null, doc: null, loadToken: 0,
+  annots: [], removed: [], scanned: new Set(),
+  settings: {}, color: COLORS[0], dictOk: false, sidecarFile: null,
+};
+
+// ---------------- viewer setup ----------------
+const container = $('#viewerContainer');
+const eventBus = new EventBus();
+const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK });
+const findController = new PDFFindController({ eventBus, linkService });
+const l10n = {
+  getLanguage: () => 'en-US', getDirection: () => 'ltr', get: async () => '', translate: async () => {}, translateOnce: async () => {},
+  pause() {}, resume() {}, destroy: async () => {},
+};
+const viewer = new PDFViewer({
+  container, eventBus, linkService, findController, l10n,
+  textLayerMode: 1,
+  annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS,
+  annotationEditorMode: pdfjsLib.AnnotationEditorType.DISABLE,
+  removePageBorders: false,
+});
+linkService.setViewer(viewer);
+
+// ---------------- small UI helpers ----------------
+function status(t) { $('#statusText').textContent = t; }
+function busy(t) { $('#busyText').textContent = t; $('#busy').classList.toggle('hidden', !t); }
+function modal(html, onReady) {
+  return new Promise(resolve => {
+    $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden');
+    const done = v => { $('#modal').classList.add('hidden'); resolve(v); };
+    onReady?.($('#modalBody'), done);
+  });
+}
+function askPassword(reason) {
+  return modal(`<b>${reason === 2 ? 'Wrong password. Try again.' : 'This PDF is password protected.'}</b>
+    <input id="pw" type="password" placeholder="Password"><div class="row"><button id="pwCancel">Cancel</button><button id="pwOk" class="primary">Open</button></div>`,
+  (el, done) => {
+    const i = el.querySelector('#pw'); i.focus();
+    el.querySelector('#pwOk').onclick = () => done(i.value);
+    el.querySelector('#pwCancel').onclick = () => done(null);
+    i.onkeydown = e => { if (e.key === 'Enter') done(i.value); if (e.key === 'Escape') done(null); };
+  });
+}
+function alertBox(msg) {
+  return modal(`<div style="white-space:pre-wrap;max-width:520px">${esc(msg)}</div><div class="row"><button id="okB" class="primary">OK</button></div>`,
+    (el, done) => { const b = el.querySelector('#okB'); b.focus(); b.onclick = () => done(); });
+}
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const hexToRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgbToHex = c => '#' + Array.from(c).slice(0, 3).map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+const colorClose = (a, b) => { const x = hexToRgb(a), y = hexToRgb(b); return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]) < 8; };
+
+// ---------------- open / close documents ----------------
+function rangeTransport(info) {
+  const t = new pdfjsLib.PDFDataRangeTransport(info.size, new Uint8Array(0));
+  const v = Date.now();
+  t.requestDataRange = (begin, end) => {
+    fetch(info.url + '?v=' + v, { headers: { Range: `bytes=${begin}-${Math.min(end, info.size) - 1}` } })
+      .then(r => r.arrayBuffer())
+      .then(b => t.onDataRange(begin, new Uint8Array(b)))
+      .catch(e => status('Read error: ' + e.message));
+  };
+  return t;
+}
+async function openFile(path, { keepView = false, page = null } = {}) {
+  const token = ++S.loadToken;
+  hidePop();
+  let info;
+  try { info = await api.fileInfo(path); } catch (e) { await alertBox('Could not open file:\n' + path + '\n\n' + e.message); return; }
+  const prevView = keepView && S.doc ? { scale: viewer.currentScaleValue, top: container.scrollTop, left: container.scrollLeft } : null;
+  busy(keepView ? 'Reloading…' : 'Opening ' + info.name + '…');
+  const task = pdfjsLib.getDocument({
+    range: rangeTransport(info),
+    cMapUrl: BASE + 'pdfjs/cmaps/', cMapPacked: true,
+    standardFontDataUrl: BASE + 'pdfjs/standard_fonts/',
+    wasmUrl: BASE + 'pdfjs/wasm/', iccUrl: BASE + 'pdfjs/iccs/',
+    rangeChunkSize: 1 << 20, disableAutoFetch: true, isEvalSupported: false, enableXfa: false,
+  });
+  task.onPassword = async (cb, reason) => { busy(''); const pw = await askPassword(reason); if (pw === null) task.destroy(); else { busy('Opening…'); cb(pw); } };
+  let doc;
+  try { doc = await task.promise; }
+  catch (e) { busy(''); if (token === S.loadToken && !/destroy/i.test(e.message)) await alertBox('Could not open this PDF.\n\n' + e.message); return; }
+  if (token !== S.loadToken) { doc.destroy(); return; }
+  const old = S.doc;
+  const samePath = S.path === path;
+  S.doc = doc; S.path = path; S.info = info;
+  if (!samePath) S.repoSynced = false;
+  api.currentFile(path);
+  S.scanned = new Set();
+  if (!samePath || !keepView) {
+    S.annots = []; S.removed = [];
+    const r = await api.notesRead(path);
+    if (r.data) { S.annots = (r.data.annotations || []).map(a => ({ ...a, synced: false })); S.removed = r.data.removed || []; }
+    S.sidecarFile = r.file || null;
+  }
+  viewer.setDocument(doc);
+  linkService.setDocument(doc, null);
+  $('#welcome').classList.add('hidden');
+  $('#pageCount').textContent = '/ ' + doc.numPages;
+  document.title = info.name + ' — Lex Reader';
+  busy('');
+  eventBus.on('pagesinit', function once() {
+    eventBus.off('pagesinit', once);
+    if (prevView) {
+      viewer.currentScaleValue = prevView.scale;
+      container.scrollTop = prevView.top; container.scrollLeft = prevView.left;
+    } else {
+      const pos = S.settings.positions?.[path];
+      viewer.currentScaleValue = pos?.scale || 'auto';
+      const want = page || pos?.page;
+      if (want > 1 && want <= doc.numPages) viewer.currentPageNumber = want;
+    }
+  });
+  if (!keepView) { api.recentAdd(path).then(r => { S.settings.recent = r; }); buildThumbs(); buildOutline(); }
+  else refreshThumbsDoc();
+  renderNotes(); updateDirty();
+  if (S.annots.length) syncRepo();
+  startBackgroundScan(token);
+  if (old) setTimeout(() => { try { (old.destroy ? old.destroy() : old.loadingTask?.destroy()); } catch {} }, 1000);
+  status(`${info.name} — ${doc.numPages} pages`);
+  container.focus();
+}
+async function chooseAndOpen() {
+  if (S.settings.books?.id) return browseBooks('');
+  const files = await api.openDialog();
+  if (files.length) openFile(files[files.length - 1]);
+}
+async function pickFromFiles() {
+  const files = await api.openDialog();
+  if (files.length) openFile(files[files.length - 1]);
+}
+// Books folder: a folder from the Files app (iCloud Drive, On My iPhone, or a provider that allows folders).
+// PDFs opened from it keep their notes file next to them, like on Windows.
+async function browseBooks(rel) {
+  let items;
+  try { items = await api.booksList(rel); }
+  catch (e) { await alertBox('Could not read the books folder:\n' + e.message); return; }
+  items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+  const r = await modal(`<div class="browser"><div class="row" style="justify-content:space-between;margin:0 0 8px">
+      <b>${esc(S.settings.books.name)}${rel ? ' / ' + esc(rel) : ''}</b><button id="bxClose">Close</button></div>
+    <div class="blist">${rel ? '<a data-up="1">⬑ Up</a>' : ''}${items.map(i => `<a data-name="${esc(i.name)}" data-dir="${i.dir ? 1 : 0}">${i.dir ? '📁 ' : ''}${esc(i.name)}${i.dir ? '' : `<small>${(i.size / 1048576).toFixed(1)} MB</small>`}</a>`).join('') || '<p class="muted small">No PDFs here.</p>'}</div>
+    <div class="row" style="justify-content:space-between"><button id="bxFiles">Other file (Files app)…</button><button id="bxChange">Change books folder…</button></div></div>`,
+  (el, done) => {
+    el.querySelector('#bxClose').onclick = () => done(null);
+    el.querySelector('#bxFiles').onclick = () => done({ files: true });
+    el.querySelector('#bxChange').onclick = () => done({ change: true });
+    el.querySelectorAll('.blist a').forEach(a => a.onclick = () => done(a.dataset.up ? { dir: parent } : { [a.dataset.dir === '1' ? 'dir' : 'file']: (rel ? rel + '/' : '') + a.dataset.name }));
+  });
+  if (!r) return;
+  if (r.files) return pickFromFiles();
+  if (r.change) { if (await api.booksFolderChoose()) return browseBooks(''); return; }
+  if (r.dir !== undefined) return browseBooks(r.dir);
+  if (r.file) openFile(api.booksDocId(r.file));
+}
+async function setBooksFolder() {
+  const b = await api.booksFolderChoose();
+  if (b) { S.settings.books = b; browseBooks(''); }
+}
+
+// ---------------- viewer events ----------------
+eventBus.on('pagechanging', e => {
+  $('#pageInput').value = e.pageNumber;
+  markCurrentThumb(e.pageNumber);
+  markCurrentNotes(e.pageNumber);
+  savePosition();
+});
+eventBus.on('scalechanging', e => {
+  const sel = $('#zoomSelect');
+  const v = String(e.presetValue || e.scale);
+  if ([...sel.options].some(o => o.value === v && !o.hidden)) sel.value = v;
+  else { const c = sel.querySelector('option[value=custom]'); c.textContent = Math.round(e.scale * 100) + '%'; sel.value = 'custom'; }
+  savePosition();
+});
+eventBus.on('pagesloaded', () => { $('#pageInput').value = viewer.currentPageNumber; });
+eventBus.on('pagerendered', e => { drawOverlay(e.pageNumber); scanPage(e.pageNumber); });
+eventBus.on('textlayerrendered', e => drawOverlay(e.pageNumber));
+eventBus.on('updatefindmatchescount', e => showFindCount(e.matchesCount));
+eventBus.on('updatefindcontrolstate', e => {
+  if (e.state === 1) { $('#findCount').textContent = 'Not found'; return; }
+  showFindCount(e.matchesCount);
+});
+function showFindCount(m) { if (m) $('#findCount').textContent = m.total ? `${m.current} of ${m.total}` : ''; }
+const savePosition = debounce(() => {
+  if (S.path) api.positionSet(S.path, { page: viewer.currentPageNumber, scale: viewer.currentScaleValue });
+}, 800);
+
+// ---------------- thumbnails ----------------
+let thumbObserver = null, thumbQueue = [], thumbBusy = 0;
+function buildThumbs() {
+  const box = $('#thumbs'); box.innerHTML = '';
+  thumbObserver?.disconnect(); thumbQueue = [];
+  const n = S.doc.numPages;
+  thumbObserver = new IntersectionObserver(entries => {
+    for (const en of entries) if (en.isIntersecting && !en.target.dataset.done) { en.target.dataset.done = '1'; thumbQueue.push(en.target); }
+    pumpThumbs();
+  }, { root: $('#tab-thumbs'), rootMargin: '300px' });
+  const frag = document.createDocumentFragment();
+  for (let i = 1; i <= n; i++) {
+    const d = document.createElement('div');
+    d.className = 'thumb'; d.dataset.page = i;
+    d.innerHTML = `<div class="tbox" style="height:170px"></div><div>${i}</div>`;
+    d.onclick = () => { viewer.currentPageNumber = i; };
+    frag.appendChild(d);
+  }
+  box.appendChild(frag);
+  box.querySelectorAll('.thumb').forEach(t => thumbObserver.observe(t));
+}
+function refreshThumbsDoc() { /* same pages after a save; existing thumbnails stay valid */ }
+async function pumpThumbs() {
+  if (thumbBusy >= 2 || !thumbQueue.length) return;
+  const el = thumbQueue.shift(); thumbBusy++;
+  const doc = S.doc;
+  try {
+    const page = await doc.getPage(+el.dataset.page);
+    const vp0 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: 260 / vp0.width });
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+    await page.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: vp, annotationMode: pdfjsLib.AnnotationMode.ENABLE }).promise;
+    if (doc === S.doc) { const b = el.querySelector('.tbox'); b.style.height = ''; b.innerHTML = ''; b.appendChild(c); }
+  } catch {}
+  thumbBusy--; pumpThumbs();
+}
+function markCurrentThumb(n) {
+  document.querySelectorAll('.thumb.current').forEach(t => t.classList.remove('current'));
+  const t = document.querySelector(`.thumb[data-page="${n}"]`);
+  if (t) { t.classList.add('current'); if (!$('#tab-thumbs').classList.contains('hidden')) t.scrollIntoView({ block: 'nearest' }); }
+}
+
+// ---------------- outline ----------------
+async function buildOutline() {
+  const box = $('#outline');
+  const outline = await S.doc.getOutline().catch(() => null);
+  if (!outline?.length) { box.innerHTML = '<p class="muted" style="padding:8px">No table of contents in this PDF.</p>'; return; }
+  const mk = (items, depth) => {
+    const ul = document.createElement('ul');
+    for (const it of items) {
+      const li = document.createElement('li');
+      const row = document.createElement('div');
+      const tw = document.createElement('span'); tw.className = 'tw';
+      const a = document.createElement('a'); a.textContent = it.title || '(untitled)';
+      a.onclick = () => { if (it.dest) linkService.goToDestination(it.dest); else if (it.url) window.open(it.url); };
+      row.append(tw, a); li.appendChild(row);
+      if (it.items?.length) {
+        const sub = mk(it.items, depth + 1);
+        const open = depth < 1 && items.length < 40;
+        sub.classList.toggle('hidden', !open); tw.textContent = open ? '▾' : '▸';
+        tw.onclick = () => { sub.classList.toggle('hidden'); tw.textContent = sub.classList.contains('hidden') ? '▸' : '▾'; };
+        li.appendChild(sub);
+      }
+      ul.appendChild(li);
+    }
+    return ul;
+  };
+  box.innerHTML = ''; box.appendChild(mk(outline, 0));
+}
+
+// ---------------- annotations: geometry ----------------
+function pageViewOf(n) { return viewer.getPageView(n - 1); }
+function pageBox(pv) { return (pv.div.querySelector('.textLayer') || pv.div.querySelector('.canvasWrapper') || pv.div).getBoundingClientRect(); }
+function textRectsOfRange(range) {
+  const out = [];
+  const root = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentNode;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = w.nextNode())) {
+    if (!range.intersectsNode(n) || !n.parentElement?.closest('.textLayer')) continue;
+    const r = document.createRange(); r.selectNodeContents(n);
+    if (n === range.startContainer) r.setStart(n, range.startOffset);
+    if (n === range.endContainer) r.setEnd(n, range.endOffset);
+    for (const cr of r.getClientRects()) if (cr.width > 0.5 && cr.height > 0.5) out.push(cr);
+  }
+  return out;
+}
+// Returns [{page, rects:[[x1,y1,x2,y2]...] in PDF user space}]
+function selectionToPageRects(sel) {
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return [];
+  const byPage = new Map();
+  const range = sel.getRangeAt(0);
+  const pages = [];
+  for (let i = 0; i < viewer.pagesCount; i++) {
+    const pv = viewer.getPageView(i);
+    if (pv?.div && pv.viewport && range.intersectsNode(pv.div)) pages.push(pv);
+  }
+  for (const cr of textRectsOfRange(range)) {
+    const cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
+    const pv = pages.find(p => { const b = p.div.getBoundingClientRect(); return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom; });
+    if (!pv) continue;
+    const box = pageBox(pv), vp = pv.viewport;
+    const sx = vp.width / box.width, sy = vp.height / box.height;
+    const p1 = vp.convertToPdfPoint((cr.left - box.left) * sx, (cr.top - box.top) * sy);
+    const p2 = vp.convertToPdfPoint((cr.right - box.left) * sx, (cr.bottom - box.top) * sy);
+    const r = [Math.min(p1[0], p2[0]), Math.min(p1[1], p2[1]), Math.max(p1[0], p2[0]), Math.max(p1[1], p2[1])];
+    const n = pv.id;
+    if (!byPage.has(n)) byPage.set(n, []);
+    byPage.get(n).push(r);
+  }
+  return [...byPage.entries()].map(([page, rs]) => ({ page, rects: mergeRects(rs) }));
+}
+function mergeRects(rs) {
+  rs = rs.map(r => r.slice()).sort((a, b) => b[3] - a[3] || a[0] - b[0]);
+  const out = [];
+  for (const r of rs) {
+    const h = r[3] - r[1];
+    const m = out.find(o => {
+      const oh = o[3] - o[1];
+      const vOverlap = Math.min(o[3], r[3]) - Math.max(o[1], r[1]);
+      return vOverlap > 0.6 * Math.min(h, oh) && r[0] <= o[2] + h * 1.2 && r[2] >= o[0] - h * 1.2;
+    });
+    if (m) { m[0] = Math.min(m[0], r[0]); m[1] = Math.min(m[1], r[1]); m[2] = Math.max(m[2], r[2]); m[3] = Math.max(m[3], r[3]); }
+    else out.push(r);
+  }
+  // drop rects contained in others
+  return out.filter((r, i) => !out.some((o, j) => j !== i && o[0] <= r[0] + .1 && o[1] <= r[1] + .1 && o[2] >= r[2] - .1 && o[3] >= r[3] - .1 && (o !== r)))
+    .map(r => r.map(v => Math.round(v * 100) / 100));
+}
+function quadsToRects(q) {
+  const out = [];
+  for (let i = 0; i + 7 < q.length; i += 8) {
+    const xs = [q[i], q[i + 2], q[i + 4], q[i + 6]], ys = [q[i + 1], q[i + 3], q[i + 5], q[i + 7]];
+    out.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(v => Math.round(v * 100) / 100));
+  }
+  return out;
+}
+function rectsMatch(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((r, i) => r.every((v, k) => Math.abs(v - b[i][k]) < 0.75));
+}
+
+// ---------------- annotations: model ----------------
+function newId() { return crypto.randomUUID(); }
+function annotsOnPage(n) { return S.annots.filter(a => a.page === n); }
+function hasUnsaved() { return S.removed.length > 0 || S.annots.some(a => !a.synced && !(a.pdfRef && !S.scanned.has(a.page) && a.assumeSynced)); }
+function changed(a) { a.modified = new Date().toISOString(); a.synced = false; a.assumeSynced = false; }
+const writeSidecar = debounce(async () => {
+  if (!S.path) return;
+  const data = {
+    app: 'Lex Reader', format: 1, pdf: S.info?.name, pdfSize: S.info?.size, updated: new Date().toISOString(),
+    annotations: S.annots.map(({ synced, assumeSynced, ...a }) => a), removed: S.removed,
+  };
+  try { const r = await api.notesWrite(S.path, data); S.sidecarFile = r.file; } catch (e) { status('Could not write notes file: ' + e.message); }
+  syncRepo();
+}, 400);
+function touch(pages) {
+  [...new Set(pages)].forEach(drawOverlay);
+  renderNotes(); updateDirty(); writeSidecar();
+}
+function updateDirty() {
+  const d = hasUnsaved();
+  $('#btnSave').disabled = !d || !S.doc;
+  const ss = $('#saveState');
+  ss.textContent = !S.doc ? '' : d ? '● Highlights not yet written into the PDF (Ctrl+S)' : (S.annots.length ? 'All highlights saved in the PDF' : '');
+  ss.classList.toggle('dirty', d);
+  api.setDirty(d);
+  document.title = (S.info ? (d ? '• ' : '') + S.info.name + ' — ' : '') + 'Lex Reader';
+}
+function createFromSelection(color, withNote) {
+  const sel = getSelection();
+  const parts = selectionToPageRects(sel);
+  if (!parts.length) return null;
+  const text = sel.toString().replace(/\s+/g, ' ').trim();
+  const group = parts.length > 1 ? newId() : undefined;
+  const now = new Date().toISOString();
+  const made = parts.filter(p => p.rects.length).map(p => ({
+    id: newId(), page: p.page, rects: p.rects, color: color || S.color, text, note: '', group,
+    author: S.settings.author || '', created: now, modified: now, pdfRef: null, popupRef: null, synced: false,
+  }));
+  S.annots.push(...made);
+  sel.removeAllRanges();
+  touch(made.map(a => a.page));
+  return made[0];
+}
+function deleteAnnot(a) {
+  const group = a.group ? S.annots.filter(x => x.group === a.group) : [a];
+  for (const x of group) {
+    if (x.pdfRef) S.removed.push({ pdfRef: x.pdfRef, popupRef: x.popupRef || '', page: x.page });
+    S.annots = S.annots.filter(y => y !== x);
+  }
+  hidePop();
+  touch(group.map(x => x.page));
+}
+
+// ---------------- overlay drawing ----------------
+function drawOverlay(n) {
+  const pv = pageViewOf(n);
+  if (!pv?.div || !pv.viewport) return;
+  let layer = pv.div.querySelector(':scope > .hl-layer');
+  const list = annotsOnPage(n);
+  if (!list.length) { layer?.remove(); return; }
+  if (!layer) { layer = document.createElement('div'); layer.className = 'hl-layer'; pv.div.appendChild(layer); }
+  // position the layer exactly over the page content (inside the border)
+  const tl = pv.div.querySelector('.canvasWrapper');
+  if (tl) { layer.style.inset = 'auto'; layer.style.left = tl.offsetLeft + 'px'; layer.style.top = tl.offsetTop + 'px'; layer.style.width = tl.offsetWidth + 'px'; layer.style.height = tl.offsetHeight + 'px'; }
+  const vp = pv.viewport;
+  let html = '';
+  for (const a of list) {
+    const inPdf = a.synced || (a.pdfRef && !S.scanned.has(n) && a.assumeSynced);
+    a.rects.forEach((r, i) => {
+      const v = [...vp.convertToViewportPoint(r[0], r[1]), ...vp.convertToViewportPoint(r[2], r[3])];
+      const x = Math.min(v[0], v[2]) / vp.width * 100, y = Math.min(v[1], v[3]) / vp.height * 100;
+      const w = Math.abs(v[2] - v[0]) / vp.width * 100, h = Math.abs(v[3] - v[1]) / vp.height * 100;
+      html += `<div class="hl${inPdf ? ' saved' : ''}" data-id="${a.id}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;background:${a.color}"></div>`;
+      if (i === 0 && a.note) html += `<div class="notepin" title="${esc(a.note.slice(0, 200))}" style="left:${x + w}%;top:${y}%"></div>`;
+    });
+  }
+  layer.innerHTML = html;
+}
+function redrawAll() { for (let i = 1; i <= (S.doc?.numPages || 0); i++) drawOverlay(i); }
+
+// ---------------- read highlights already in the PDF ----------------
+async function pageText(page) {
+  try { return (await page.getTextContent()).items; } catch { return []; }
+}
+function textUnderRects(items, rects) {
+  const parts = [];
+  for (const r of rects) {
+    for (const it of items) {
+      if (!it.str) continue;
+      const x = it.transform[4], y = it.transform[5], w = it.width, h = it.height || Math.abs(it.transform[3]);
+      const vo = Math.min(y + h, r[3]) - Math.max(y, r[1]);
+      if (vo < 0.5 * Math.min(h, r[3] - r[1]) || w <= 0) continue;
+      const s = Math.max(x, r[0]), e = Math.min(x + w, r[2]);
+      if (e - s <= 0) continue;
+      const n = it.str.length;
+      parts.push(it.str.slice(Math.floor((s - x) / w * n), Math.ceil((e - x) / w * n)));
+    }
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+const scanning = new Map();
+async function scanPage(n) {
+  if (!S.doc || S.scanned.has(n)) return;
+  if (scanning.has(n)) return scanning.get(n);
+  const doc = S.doc;
+  const p = (async () => {
+    let page, anns;
+    try { page = await doc.getPage(n); anns = await page.getAnnotations({ intent: 'display' }); } catch { return; }
+    if (doc !== S.doc) return;
+    const hls = anns.filter(x => x.annotationType === pdfjsLib.AnnotationType.HIGHLIGHT && x.quadPoints);
+    const removedRefs = new Set(S.removed.map(r => r.pdfRef));
+    const claimed = new Set();
+    const mine = annotsOnPage(n);
+    let items = null, changedAny = false;
+    for (const a of mine) {
+      let h = a.pdfRef && hls.find(x => x.id === a.pdfRef && !claimed.has(x.id) && rectsMatch(quadsToRects(x.quadPoints), a.rects));
+      if (!h) h = hls.find(x => !claimed.has(x.id) && !removedRefs.has(x.id) && rectsMatch(quadsToRects(x.quadPoints), a.rects));
+      if (h) {
+        claimed.add(h.id);
+        a.pdfRef = h.id; a.popupRef = h.popupRef || null;
+        const pdfNote = h.contentsObj?.str || '';
+        a.synced = colorClose(rgbToHex(h.color || [255, 255, 0]), a.color) && pdfNote === (a.note || '');
+      } else { if (a.pdfRef) changedAny = true; a.pdfRef = null; a.popupRef = null; a.synced = false; }
+      a.assumeSynced = false;
+    }
+    for (const h of hls) {
+      if (claimed.has(h.id) || removedRefs.has(h.id)) continue;
+      items ??= await pageText(page);
+      const rects = quadsToRects(h.quadPoints);
+      S.annots.push({
+        id: newId(), page: n, rects, color: rgbToHex(h.color || [255, 255, 0]), text: textUnderRects(items, rects),
+        note: h.contentsObj?.str || '', author: h.titleObj?.str || '', created: new Date().toISOString(), modified: h.modificationDate || '',
+        pdfRef: h.id, popupRef: h.popupRef || null, synced: true, imported: true,
+      });
+      changedAny = true;
+    }
+    S.removed = S.removed.filter(r => r.page !== n || hls.some(h => h.id === r.pdfRef));
+    S.scanned.add(n);
+    drawOverlay(n);
+    if (changedAny) writeSidecar();
+    notesChanged();
+  })();
+  scanning.set(n, p);
+  try { await p; } finally { scanning.delete(n); }
+}
+const notesChanged = debounce(() => { renderNotes(); updateDirty(); }, 150);
+function startBackgroundScan(token) {
+  // assume highlights that a previous save wrote are still in the file until their page is checked
+  for (const a of S.annots) if (a.pdfRef && !S.scanned.has(a.page)) a.assumeSynced = true;
+  updateDirty();
+  let i = 1;
+  const step = async () => {
+    if (token !== S.loadToken || !S.doc) return;
+    const until = performance.now() + 12;
+    while (i <= S.doc.numPages && performance.now() < until) { const n = i++; if (!S.scanned.has(n)) await scanPage(n); }
+    if (i <= S.doc.numPages) setTimeout(step, 15);
+  };
+  setTimeout(step, 600);
+}
+
+// ---------------- save into the PDF ----------------
+async function saveToPdf() {
+  if (!S.doc || !hasUnsaved()) return true;
+  busy('Writing highlights into the PDF…');
+  try {
+    // make sure every page with a pending change has been checked against the file
+    const pages = new Set([...S.annots.filter(a => !a.synced).map(a => a.page), ...S.removed.map(r => r.page)]);
+    for (const p of pages) await scanPage(p);
+    const st = S.doc.annotationStorage;
+    let k = 0;
+    const put = v => st.setValue(EDITOR_PREFIX + 'lex' + (k++), v);
+    for (const r of S.removed) put({ id: r.pdfRef, deleted: true, pageIndex: r.page - 1, popupRef: r.popupRef || '' });
+    for (const a of S.annots) {
+      if (a.synced) continue;
+      if (a.pdfRef) put({ id: a.pdfRef, deleted: true, pageIndex: a.page - 1, popupRef: a.popupRef || '' });
+      const page = await S.doc.getPage(a.page);
+      const view = page.view;
+      const ur = [Math.min(...a.rects.map(r => r[0])), Math.min(...a.rects.map(r => r[1])), Math.max(...a.rects.map(r => r[2])), Math.max(...a.rects.map(r => r[3]))];
+      const v = {
+        annotationType: pdfjsLib.AnnotationEditorType.HIGHLIGHT, pageIndex: a.page - 1, rect: ur, rotation: 0,
+        structTreeParentId: null, popupRef: '', color: hexToRgb(a.color), opacity: 1, thickness: 12,
+        quadPoints: new Float32Array(a.rects.flatMap(r => [r[0], r[3], r[2], r[3], r[0], r[1], r[2], r[1]])),
+        outlines: a.rects.map(r => [r[0], r[1], r[2], r[1], r[2], r[3], r[0], r[3]]),
+        user: a.author || S.settings.author || '',
+      };
+      if (a.note) v.popup = { contents: a.note, deleted: false, rect: [view[2] + 1, ur[3] - 100, view[2] + 181, ur[3]] };
+      put(v);
+    }
+    const out = await S.doc.saveDocument();
+    const size = S.info.size;
+    if (!(out.length > size)) throw new Error('Unexpected output from the PDF writer; nothing was written.');
+    const tail = out.slice(size);
+    const r = await api.appendPdf(S.path, size, tail);
+    S.removed = [];
+    writeSidecar();
+    busy('');
+    status(`Saved into the PDF (+${Math.max(1, Math.round(tail.length / 1024))} KB)`);
+    await openFile(S.path, { keepView: true });
+    for (const p of pages) await scanPage(p);
+    renderNotes(); updateDirty();
+    return true;
+  } catch (e) {
+    busy('');
+    // clear anything we queued so a retry starts clean
+    try { for (const key of [...(S.doc.annotationStorage.serializable?.map?.keys?.() || [])]) if (key.includes('lex')) S.doc.annotationStorage.remove(key); } catch {}
+    await alertBox('Could not write into the PDF. Your highlights and notes are still safe in the notes file next to it.\n\n' + e.message);
+    return false;
+  }
+}
+
+// ---------------- popup (selection toolbar, highlight editor, dictionary) ----------------
+const pop = $('#pop');
+let popState = null;
+function hidePop() { pop.classList.add('hidden'); popState = null; }
+function placePop(rect) {
+  pop.classList.remove('hidden');
+  const pw = pop.offsetWidth, ph = Math.min(pop.offsetHeight, innerHeight * 0.7);
+  let left = Math.min(Math.max(8, rect.left + rect.width / 2 - pw / 2), innerWidth - pw - 8);
+  let top = rect.bottom + 8;
+  if (top + ph > innerHeight - 8) top = Math.max(8, rect.top - ph - 8);
+  pop.style.left = left + 'px'; pop.style.top = top + 'px';
+}
+function swatches(cur) { return COLORS.map(c => `<span class="swatch${c === cur ? ' sel' : ''}" data-color="${c}" style="background:${c}"></span>`).join(''); }
+function wordCount(t) { return t.split(/\s+/).filter(Boolean).length; }
+function cleanTerm(t) { return t.replace(/[“”‘’"'()[\]{}<>,.;:!?—–]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+
+function showSelectionPop() {
+  const sel = getSelection();
+  const text = sel.toString().trim();
+  if (!text) return;
+  const rect = sel.getRangeAt(0).getBoundingClientRect();
+  popState = { kind: 'sel', text };
+  const short = wordCount(text) <= 4 && text.length < 60;
+  pop.innerHTML = `<div class="pbar">${swatches(null)}<button data-act="note">Note</button><button data-act="define">Define</button><button data-act="copy">Copy</button></div>
+    <div class="pbody">${short ? '<div class="muted small" style="padding-top:8px">Looking up…</div>' : ''}</div>`;
+  pop.querySelector('.pbody').classList.toggle('hidden', !short);
+  placePop(rect);
+  wirePopBar(text);
+  if (short) defineInto(pop.querySelector('.pbody'), cleanTerm(text), rect);
+}
+function wirePopBar(text, annot) {
+  pop.querySelectorAll('.swatch').forEach(s => s.onclick = () => {
+    if (annot) { const grp = annot.group ? S.annots.filter(x => x.group === annot.group) : [annot]; grp.forEach(x => { x.color = s.dataset.color; changed(x); }); touch(grp.map(x => x.page)); showAnnotPop(annot); }
+    else { S.color = s.dataset.color; renderColorPick(); createFromSelection(s.dataset.color); hidePop(); }
+  });
+  pop.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
+    const act = b.dataset.act;
+    if (act === 'copy') { api.copy(text); status('Copied'); hidePop(); }
+    if (act === 'define') { const body = pop.querySelector('.pbody'); body.classList.remove('hidden'); defineInto(body, cleanTerm(text)); }
+    if (act === 'note') { const a = annot || createFromSelection(S.color); if (a) showAnnotPop(a, true); }
+    if (act === 'delete' && annot) deleteAnnot(annot);
+    if (act === 'goto' && annot) goToAnnot(annot);
+  });
+}
+function annotScreenRect(a) {
+  const el = document.querySelector(`.hl[data-id="${a.id}"]`);
+  return el ? el.getBoundingClientRect() : container.getBoundingClientRect();
+}
+function showAnnotPop(a, focusNote) {
+  popState = { kind: 'annot', id: a.id };
+  pop.innerHTML = `<div class="pbar">${swatches(a.color)}<button data-act="define">Define</button><button data-act="copy">Copy</button><span class="grow"></span><button data-act="delete" title="Delete highlight">Delete</button></div>
+    <div class="pbody">${a.text ? `<div class="muted small" style="margin-top:8px">“${esc(a.text.slice(0, 300))}${a.text.length > 300 ? '…' : ''}”</div>` : ''}
+    <textarea placeholder="Add a note…">${esc(a.note || '')}</textarea><div class="muted small">Page ${a.page}${a.author ? ' · ' + esc(a.author) : ''}</div><div class="defBox"></div></div>`;
+  placePop(annotScreenRect(a));
+  wirePopBar(a.text || '', a);
+  const ta = pop.querySelector('textarea');
+  const commit = () => {
+    const v = ta.value.trim();
+    if (v === (a.note || '')) return;
+    const grp = a.group ? S.annots.filter(x => x.group === a.group) : [a];
+    grp.forEach(x => { x.note = v; changed(x); });
+    touch(grp.map(x => x.page));
+  };
+  ta.addEventListener('input', debounce(commit, 500));
+  ta.addEventListener('blur', commit);
+  pop.querySelector('[data-act=define]').onclick = () => defineInto(pop.querySelector('.defBox'), cleanTerm(a.text || ''));
+  if (focusNote) setTimeout(() => ta.focus(), 0);
+}
+function hitTest(evt) {
+  const pageEl = evt.target.closest?.('.page');
+  if (!pageEl) return null;
+  const n = +pageEl.dataset.pageNumber;
+  const pv = pageViewOf(n);
+  if (!pv?.viewport) return null;
+  const box = pageBox(pv), vp = pv.viewport;
+  const [x, y] = vp.convertToPdfPoint((evt.clientX - box.left) * vp.width / box.width, (evt.clientY - box.top) * vp.height / box.height);
+  return annotsOnPage(n).reverse().find(a => a.rects.some(r => x >= r[0] - 1 && x <= r[2] + 1 && y >= r[1] - 1 && y <= r[3] + 1)) || null;
+}
+
+// ---------------- dictionary ----------------
+const SHORT_LEN = 700;
+function renderDef(e, { full = false } = {}) {
+  let def = esc(e.definition || '');
+  const xr = (e.xrefs || []).filter(x => x.target);
+  // turn cross-reference words inside the text into links (first occurrence of each)
+  for (const x of xr) {
+    const t = esc(x.ref_text);
+    if (!t || t.length < 2) continue;
+    const i = def.indexOf(t);
+    if (i >= 0 && !def.slice(Math.max(0, i - 30), i).includes('<span')) def = def.slice(0, i) + `<span class="xref" data-id="${x.target}">${t}</span>` + def.slice(i + t.length);
+  }
+  const long = (e.definition || '').length > SHORT_LEN;
+  const src = [e.label, e.parent ? 'under ' + esc(e.parent) : '', e.printed_page ? 'p. ' + esc(e.printed_page) : (e.pdf_page ? 'pdf p. ' + e.pdf_page : '')].filter(Boolean).join(' · ');
+  const chips = xr.length ? `<div class="xchips"><span class="muted">See:</span>${xr.slice(0, 20).map(x => `<span class="xref" data-id="${x.target}">${esc(x.target_headword || x.ref_text)}${x.target_label && x.target_dict !== e.dict_key ? ' (' + esc(x.target_label) + ')' : ''}</span>`).join('')}</div>` : '';
+  return `<div class="dentry" data-id="${e.id}"><span class="hw">${esc(e.headword)}</span><span class="src">${src}</span>
+    <div class="def${long && !full ? ' clamped' : ''}">${def}</div>${long && !full ? '<div class="more">Show full entry</div>' : ''}${chips}</div>`;
+}
+async function loadXrefs(results) {
+  return Promise.all(results.map(async r => { const full = await api.dictEntry(r.id); return full.error ? r : full; }));
+}
+async function defineInto(box, term, anchorRect) {
+  if (!term) { box.innerHTML = '<div class="muted small" style="padding-top:8px">Select a word to define.</div>'; return; }
+  const res = await api.dictLookup(term);
+  if (res.error) {
+    box.innerHTML = `<div class="small" style="padding-top:8px">${esc(res.error)}<br><button data-act2="choose" style="margin-top:6px">Choose dictionary file…</button></div>`;
+    box.querySelector('[data-act2=choose]').onclick = chooseDict;
+    return;
+  }
+  if (!res.results.length) {
+    box.innerHTML = `<div style="padding-top:8px"><b>${esc(term)}</b> <span class="muted small">— no exact entry</span></div>` +
+      (res.suggestions.length ? `<div class="sugg">${res.suggestions.slice(0, 12).map(s => `<a data-id="${s.id}">${esc(s.headword)}<small>${esc(s.label)}</small></a>`).join('')}</div>` : '<div class="muted small">Nothing similar found.</div>');
+    box.querySelectorAll('.sugg a').forEach(a => a.onclick = () => showEntryIn(box, +a.dataset.id, term));
+    if (anchorRect) placePop(anchorRect);
+    return;
+  }
+  const results = await loadXrefs(res.results.slice(0, 12));
+  const dicts = [...new Set(results.map(r => r.label))];
+  const draw = which => {
+    const list = which === 'All' ? results : results.filter(r => r.label === which);
+    box.innerHTML = `<div class="dtabs">${['All', ...dicts].map(d => `<button class="${d === which ? 'on' : ''}" data-d="${esc(d)}">${esc(d)}${d === 'All' ? '' : ' ' + results.filter(r => r.label === d).length}</button>`).join('')}</div>` +
+      list.map(r => renderDef(r)).join('');
+    box.querySelectorAll('.dtabs button').forEach(b => b.onclick = () => draw(b.dataset.d));
+    wireDefs(box, term);
+  };
+  draw(dicts.length > 1 ? 'All' : dicts[0]);
+  if (anchorRect) placePop(anchorRect);
+}
+function wireDefs(box, term) {
+  box.querySelectorAll('.more').forEach(m => m.onclick = () => { m.previousElementSibling.classList.remove('clamped'); m.remove(); });
+  box.querySelectorAll('.xref').forEach(x => x.onclick = ev => { ev.stopPropagation(); showEntryIn(box, +x.dataset.id, term); });
+}
+async function showEntryIn(box, id, backTerm) {
+  const e = await api.dictEntry(id);
+  if (e.error) return;
+  box.innerHTML = `<div class="dtabs"><button data-back>← ${esc(backTerm)}</button></div>` + renderDef(e, { full: (e.definition || '').length < 4000 });
+  box.querySelector('[data-back]').onclick = () => defineInto(box, backTerm);
+  wireDefs(box, backTerm);
+  box.scrollTop = 0;
+}
+async function chooseDict() {
+  const r = await api.dictChoose();
+  setDictStatus(r.dict, r.dictError);
+}
+function setDictStatus(dict, err) {
+  S.dictOk = !!dict;
+  const txt = dict ? `Dictionary: ${dict.count.toLocaleString()} entries${dict.cached ? ' (local copy)' : ''}` : (err || 'Dictionary not loaded');
+  $('#dictStatus').innerHTML = `${esc(txt)} · <a href="#" id="dictChange">change file</a>`;
+  $('#welcomeDict').innerHTML = esc(txt) + (dict ? '' : ' · <a href="#" id="dictChange2">choose law_dictionaries.sqlite</a>');
+  for (const id of ['#dictChange', '#dictChange2']) { const a = $(id); if (a) a.onclick = ev => { ev.preventDefault(); chooseDict(); }; }
+}
+// dictionary side panel
+const dictSearch = debounce(async () => {
+  const q = $('#dictInput').value.trim();
+  const box = $('#dictResults');
+  if (!q) { box.innerHTML = ''; return; }
+  const r = await api.dictSearch(q, $('#dictFull').checked);
+  if (r.error) { box.innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
+  box.innerHTML = r.results.map(x => `<a data-id="${x.id}">${esc(x.headword)}<small>${esc(x.label)}${x.parent ? ' · ' + esc(x.parent) : ''}</small></a>`).join('') || '<div class="muted small">No matches</div>';
+  box.querySelectorAll('a').forEach(a => a.onclick = () => showPanelEntry(+a.dataset.id));
+}, 200);
+async function showPanelEntry(id) {
+  const e = await api.dictEntry(id);
+  if (e.error) return;
+  const box = $('#dictEntry');
+  box.innerHTML = renderDef(e, { full: true });
+  box.querySelectorAll('.xref').forEach(x => x.onclick = () => showPanelEntry(+x.dataset.id));
+}
+async function panelDefine(term) {
+  showSidebar(true); selectTab('dict');
+  $('#dictInput').value = term; dictSearch();
+  const r = await api.dictLookup(term);
+  if (r.results?.length) showPanelEntry(r.results[0].id);
+}
+
+// ---------------- notes panel ----------------
+function renderNotes() {
+  const list = $('#notesList');
+  const f = $('#notesFilter').value.trim().toLowerCase();
+  const seenGroups = new Set();
+  const items = S.annots.filter(a => {
+    if (a.group) { if (seenGroups.has(a.group)) return false; seenGroups.add(a.group); }
+    return !f || (a.text || '').toLowerCase().includes(f) || (a.note || '').toLowerCase().includes(f);
+  }).sort((a, b) => a.page - b.page || (b.rects[0]?.[3] ?? 0) - (a.rects[0]?.[3] ?? 0));
+  $('#notesCount').textContent = S.annots.length ? `(${items.length})` : '';
+  if (!items.length) { list.innerHTML = `<p class="muted small">${S.doc ? (f ? 'No matches.' : 'Select text and press H to highlight, or N to add a note.') : ''}</p>`; return; }
+  const cur = viewer.currentPageNumber;
+  let html = '', lastPage = 0;
+  for (const a of items) {
+    if (a.page !== lastPage) { html += `<div class="pgHead${a.page === cur ? ' current' : ''}" data-page="${a.page}">Page ${a.page}</div>`; lastPage = a.page; }
+    const unsaved = !a.synced && !(a.pdfRef && a.assumeSynced);
+    html += `<div class="ncard" data-id="${a.id}" style="border-left-color:${a.color}">
+      ${a.text ? `<div class="quote">${esc(a.text)}</div>` : ''}
+      <div class="note${a.note ? '' : ' empty'}">${a.note ? esc(a.note) : 'Add a note…'}</div>
+      <div class="meta">${unsaved ? '<span class="unsavedDot" title="Not yet written into the PDF">●</span>' : ''}<span>${esc(a.author || '')}</span><span class="grow"></span>
+      <button data-a="define">Define</button><button data-a="del">Delete</button></div></div>`;
+  }
+  list.innerHTML = html;
+  list.querySelectorAll('.ncard').forEach(card => {
+    const a = S.annots.find(x => x.id === card.dataset.id);
+    card.onclick = ev => {
+      const btn = ev.target.closest('button');
+      if (btn?.dataset.a === 'del') { deleteAnnot(a); return; }
+      if (btn?.dataset.a === 'define') { panelDefine(cleanTerm(a.text || '')); return; }
+      if (ev.target.classList.contains('note')) { editNoteInCard(card, a); return; }
+      goToAnnot(a);
+    };
+  });
+}
+function editNoteInCard(card, a) {
+  const n = card.querySelector('.note');
+  const ta = document.createElement('textarea'); ta.value = a.note || '';
+  n.replaceWith(ta); ta.focus();
+  const commit = () => {
+    const v = ta.value.trim();
+    if (v !== (a.note || '')) { const grp = a.group ? S.annots.filter(x => x.group === a.group) : [a]; grp.forEach(x => { x.note = v; changed(x); }); touch(grp.map(x => x.page)); }
+    else renderNotes();
+  };
+  ta.onblur = commit;
+  ta.onkeydown = e => { if (e.key === 'Escape') { ta.value = a.note || ''; ta.blur(); } if (e.key === 'Enter' && e.ctrlKey) ta.blur(); };
+}
+function markCurrentNotes(n) {
+  document.querySelectorAll('.pgHead').forEach(h => h.classList.toggle('current', +h.dataset.page === n));
+  if ($('#notesPanel').matches(':hover')) return;
+  const h = document.querySelector(`.pgHead[data-page="${n}"]`);
+  if (h) h.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function goToAnnot(a) {
+  const r = a.rects[0];
+  viewer.scrollPageIntoView({ pageNumber: a.page, destArray: [null, { name: 'XYZ' }, r ? r[0] - 40 : null, r ? r[3] + 60 : null, null] });
+  setTimeout(() => {
+    document.querySelectorAll(`.hl[data-id="${a.id}"]`).forEach(el => { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); });
+    document.querySelectorAll('.ncard.active').forEach(c => c.classList.remove('active'));
+    document.querySelector(`.ncard[data-id="${a.id}"]`)?.classList.add('active');
+  }, 250);
+}
+// ---------------- notes repository (Obsidian / Logseq / any Markdown folder) ----------------
+const KIND_LABEL = { obsidian: 'Obsidian', logseq: 'Logseq', folder: 'Markdown folder' };
+function safeName(n) { return n.replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|#^[\]]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Untitled'; }
+function repoRel() { const r = S.settings.repo; return (r.subfolder ? r.subfolder.replace(/^[\\/]+|[\\/]+$/g, '') + '/' : '') + safeName(S.info.name) + '.md'; }
+function pageLink(page) { return `lexreader://open?file=${encodeURIComponent(S.path)}&page=${page}`; }
+function fileUrl() { if (window.LEX_IOS) return pageLink(1); return 'file:///' + S.path.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:'); }
+function noteItems() {
+  const seen = new Set();
+  return S.annots.filter(a => !a.group || (!seen.has(a.group) && seen.add(a.group)))
+    .sort((a, b) => a.page - b.page || (b.rects[0]?.[3] ?? 0) - (a.rects[0]?.[3] ?? 0));
+}
+function buildNote(kind) {
+  const name = safeName(S.info.name), items = noteItems(), today = new Date().toISOString().slice(0, 10);
+  const oneLine = t => (t || '').replace(/\s+/g, ' ').trim();
+  if (kind === 'logseq') {
+    const header = `title:: ${name}\nsource:: [${S.info.name}](${fileUrl()})\ntags:: reading-notes\n\n`;
+    let g = `- [Open in Lex Reader](${pageLink(1)}) · ${items.length} highlights · updated ${today}\n`;
+    for (const a of items) {
+      g += `- > ${oneLine(a.text) || '(highlight)'}\n\t- [p. ${a.page}](${pageLink(a.page)})\n`;
+      if (a.note) g += a.note.split('\n').map((l, i) => (i ? '\t  ' : '\t- ') + l).join('\n') + '\n';
+    }
+    return { header, generated: g };
+  }
+  const header = `---\ntitle: "${name.replace(/"/g, "'")}"\nsource: "${fileUrl()}"\ntags: [reading-notes]\n---\n# ${name}\n\n`;
+  let g = `[Open in Lex Reader](${pageLink(1)}) · ${items.length} highlights · updated ${today}\n`;
+  let last = 0;
+  for (const a of items) {
+    if (a.page !== last) { g += `\n## Page ${a.page}\n`; last = a.page; }
+    g += `\n> ${oneLine(a.text) || '(highlight)'} [p. ${a.page}](${pageLink(a.page)})\n`;
+    if (a.note) g += `\n${a.note.trim()}\n`;
+    g += `^lex-${a.id.slice(0, 8)}\n`;
+  }
+  return { header, generated: g };
+}
+const syncRepo = debounce(async () => {
+  const repo = S.settings.repo;
+  if (!repo?.path || repo.autoSync === false || !S.path) return;
+  if (!S.annots.length && !S.repoSynced) return;
+  try {
+    const r = await api.repoSync(S.path, repoRel(), buildNote(repo.kind));
+    S.repoSynced = true;
+    if (r.changed) status(`Synced to ${KIND_LABEL[repo.kind]}: ${repoRel()}`);
+    $('#btnOpenRepo').classList.remove('hidden');
+  } catch (e) { status('Could not sync to notes repository: ' + e.message); }
+}, 800);
+function updateRepoButton() {
+  const r = S.settings.repo;
+  $('#btnRepo').textContent = r?.path ? `${KIND_LABEL[r.kind]}: ${r.name}` : 'Set notes repo';
+  $('#btnRepo').classList.toggle('on', !!r?.path);
+  $('#btnOpenRepo').textContent = r?.kind === 'obsidian' ? 'Open in Obsidian' : r?.kind === 'logseq' ? 'Open in Logseq' : 'Open note';
+}
+async function repoSetup(firstRun) {
+  let pick = S.settings.repo ? { ...S.settings.repo } : null;
+  const result = await modal('', (el, done) => {
+    const draw = () => {
+      el.innerHTML = `<div style="max-width:520px">
+        <b style="font-size:15px">${firstRun ? 'Where should your notes go?' : 'Notes repository'}</b>
+        <p class="muted small">Lex Reader keeps one Markdown note per book in your notes repository, with every highlight, your notes and links that open the PDF at the right page. It works with an Obsidian vault, a Logseq graph, or any folder (other PKMS apps that read Markdown).</p>
+        ${pick ? `<div style="margin:10px 0"><div><b>${esc(pick.name)}</b> <span class="muted small">${esc(pick.path)}</span></div>
+          <label class="small">Type <select id="rKind"><option value="obsidian">Obsidian vault</option><option value="logseq">Logseq graph</option><option value="folder">Other Markdown folder</option></select></label>
+          <label class="small" style="margin-left:8px">Subfolder <input id="rSub" type="text" value="${esc(pick.subfolder || '')}" style="width:150px"></label>
+          <div class="small" style="margin-top:8px"><label><input id="rAuto" type="checkbox" ${pick.autoSync === false ? '' : 'checked'}> Keep notes synced automatically</label></div></div>` : ''}
+        <div class="row" style="justify-content:space-between"><button id="rPick">${pick ? 'Change folder…' : 'Choose folder…'}</button>
+          <span>${firstRun ? '<button id="rSkip">Not now</button>' : '<button id="rCancel">Cancel</button>'} ${pick?.path && !firstRun && S.settings.repo ? '<button id="rRemove">Disconnect</button>' : ''} <button id="rOk" class="primary" ${pick ? '' : 'disabled'}>Save</button></span></div></div>`;
+      if (pick) {
+        el.querySelector('#rKind').value = pick.kind;
+        el.querySelector('#rKind').onchange = e => { pick.kind = e.target.value; const sub = el.querySelector('#rSub'); if (pick.kind === 'logseq') sub.value = 'pages'; else if (sub.value === 'pages') sub.value = 'Reading Notes'; };
+      }
+      el.querySelector('#rPick').onclick = async () => { const r = await api.repoChoose(); if (r) { pick = { ...r, autoSync: true }; draw(); } };
+      el.querySelector('#rSkip')?.addEventListener('click', () => done('skip'));
+      el.querySelector('#rCancel')?.addEventListener('click', () => done(null));
+      el.querySelector('#rRemove')?.addEventListener('click', () => done('remove'));
+      el.querySelector('#rOk').onclick = () => {
+        pick.kind = el.querySelector('#rKind').value;
+        pick.subfolder = el.querySelector('#rSub').value.trim();
+        pick.autoSync = el.querySelector('#rAuto').checked;
+        done(pick);
+      };
+    };
+    draw();
+  });
+  if (result === 'skip') { S.settings.repoSkipped = true; await api.settingsSet({ repoSkipped: true }); return; }
+  if (result === 'remove') { S.settings.repo = null; await api.settingsSet({ repo: null }); updateRepoButton(); $('#btnOpenRepo').classList.add('hidden'); return; }
+  if (!result) return;
+  S.settings.repo = result;
+  await api.settingsSet({ repo: result, repoSkipped: false });
+  updateRepoButton();
+  status(`Notes repository: ${KIND_LABEL[result.kind]} · ${result.path}`);
+  if (S.path && S.annots.length) syncRepo();
+}
+
+async function exportMarkdown() {
+  if (!S.doc) return;
+  const name = S.info.name.replace(/\.pdf$/i, '');
+  const seen = new Set();
+  const items = S.annots.filter(a => !a.group || (!seen.has(a.group) && seen.add(a.group))).sort((a, b) => a.page - b.page || b.rects[0][3] - a.rects[0][3]);
+  let md = `---\nsource: "${window.LEX_IOS ? S.info.name : S.path.replace(/\\/g, '/')}"\nexported: ${new Date().toISOString().slice(0, 10)}\n---\n# ${name}\n\n`;
+  for (const a of items) {
+    md += `> ${(a.text || '').replace(/\n/g, ' ')}\n>\n> — p. ${a.page}\n\n`;
+    if (a.note) md += a.note + '\n\n';
+  }
+  const f = await api.saveText(S.info.name.replace(/\.pdf$/i, '') + ' - notes.md', md);
+  if (f) status('Exported ' + f);
+}
+
+// ---------------- sidebar / panels ----------------
+function showSidebar(on) { $('#sidebar').classList.toggle('hidden', !on); S.settings.sidebar = on; api.settingsSet({ sidebar: on }); }
+function selectTab(t) {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  ['thumbs', 'outline', 'dict'].forEach(x => $('#tab-' + x).classList.toggle('hidden', x !== t));
+  if (t === 'dict') setTimeout(() => $('#dictInput').focus(), 0);
+  if (t === 'thumbs') markCurrentThumb(viewer.currentPageNumber);
+}
+function showNotes(on) { $('#notesPanel').classList.toggle('hidden', !on); $('#btnNotes').classList.toggle('on', on); api.settingsSet({ notesPanel: on }); }
+function renderColorPick() {
+  $('#colorPick').innerHTML = swatches(S.color);
+  $('#colorPick').querySelectorAll('.swatch').forEach(s => s.onclick = () => {
+    S.color = s.dataset.color; renderColorPick(); api.settingsSet({ color: S.color });
+    if (!getSelection().isCollapsed) { createFromSelection(S.color); hidePop(); }
+  });
+}
+function setNight(on) { document.body.classList.toggle('night', on); $('#btnNight').classList.toggle('on', on); api.settingsSet({ night: on }); }
+
+// ---------------- events ----------------
+$('#btnOpen').onclick = chooseAndOpen;
+$('#welcomeOpen').onclick = chooseAndOpen;
+$('#btnSave').onclick = saveToPdf;
+$('#btnSidebar').onclick = () => showSidebar($('#sidebar').classList.contains('hidden'));
+$('#btnNotes').onclick = () => showNotes($('#notesPanel').classList.contains('hidden'));
+$('#btnDict').onclick = () => { showSidebar(true); selectTab('dict'); };
+$('#btnNight').onclick = () => setNight(!document.body.classList.contains('night'));
+$('#btnHighlight').onclick = () => { if (createFromSelection(S.color)) hidePop(); else status('Select some text first'); };
+$('#btnPrev').onclick = () => viewer.previousPage();
+$('#btnNext').onclick = () => viewer.nextPage();
+$('#btnZoomIn').onclick = () => viewer.increaseScale();
+$('#btnZoomOut').onclick = () => viewer.decreaseScale();
+$('#btnRotate').onclick = () => { viewer.pagesRotation = (viewer.pagesRotation + 90) % 360; };
+$('#zoomSelect').onchange = e => { if (e.target.value !== 'custom') viewer.currentScaleValue = e.target.value; container.focus(); };
+$('#pageInput').onchange = e => { const n = parseInt(e.target.value, 10); if (n >= 1 && n <= (S.doc?.numPages || 0)) viewer.currentPageNumber = n; else e.target.value = viewer.currentPageNumber; container.focus(); };
+$('#btnExport').onclick = exportMarkdown;
+$('#btnRepo').onclick = () => repoSetup(false);
+$('#btnOpenRepo').onclick = () => { if (S.path && S.settings.repo) api.repoOpen(repoRel()); };
+api.onGotoPage(n => { if (S.doc && n >= 1 && n <= S.doc.numPages) viewer.currentPageNumber = n; });
+$('#notesFilter').oninput = debounce(renderNotes, 150);
+$('#dictInput').oninput = dictSearch;
+$('#dictFull').onchange = dictSearch;
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => selectTab(b.dataset.tab));
+
+let lastFind = '';
+function doFind(prev) {
+  const q = $('#findInput').value;
+  if (!S.doc) return;
+  eventBus.dispatch('find', { source: window, type: q === lastFind ? 'again' : '', query: q, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: prev, matchDiacritics: false });
+  lastFind = q;
+  if (!q) $('#findCount').textContent = '';
+}
+$('#findInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doFind(e.shiftKey); } if (e.key === 'Escape') { $('#findInput').value = ''; doFind(false); container.focus(); } };
+$('#findInput').oninput = debounce(() => doFind(false), 300);
+$('#findNext').onclick = () => doFind(false);
+$('#findPrev').onclick = () => doFind(true);
+
+// selection / clicks in the page
+let downAt = null;
+container.addEventListener('mousedown', e => { downAt = [e.clientX, e.clientY]; });
+container.addEventListener('mouseup', e => {
+  if (e.button !== 0) return;
+  setTimeout(() => {
+    const sel = getSelection();
+    if (!sel.isCollapsed && sel.toString().trim() && container.contains(sel.anchorNode)) { showSelectionPop(); return; }
+    const moved = downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4;
+    if (moved) return;
+    const a = hitTest(e);
+    if (a) showAnnotPop(a); else if (popState) hidePop();
+  }, 10);
+});
+// touch: a long-press selection fires no mouseup, so show the popup once the selection stops changing
+let touching = false;
+container.addEventListener('touchstart', () => { touching = true; }, { passive: true });
+document.addEventListener('touchend', () => { touching = false; setTimeout(selectionSettled, 350); }, { passive: true });
+const selectionSettled = debounce(() => {
+  if (touching) return;
+  const sel = getSelection();
+  if (sel.isCollapsed || !container.contains(sel.anchorNode)) return;
+  const text = sel.toString().trim();
+  if (!text || (popState?.kind === 'sel' && popState.text === text)) return;
+  showSelectionPop();
+}, 450);
+document.addEventListener('selectionchange', selectionSettled);
+// pinch to zoom (Safari gesture events): preview with a CSS transform, re-render at the new scale when the fingers lift
+let pinch = null;
+container.addEventListener('gesturestart', e => { if (!S.doc) return; e.preventDefault(); pinch = { x: e.clientX, y: e.clientY }; }, { passive: false });
+container.addEventListener('gesturechange', e => {
+  if (!pinch) return; e.preventDefault();
+  const r = $('#viewer').getBoundingClientRect();
+  $('#viewer').style.transformOrigin = `${pinch.x - r.left}px ${pinch.y - r.top}px`;
+  $('#viewer').style.transform = `scale(${e.scale})`;
+  pinch.scale = e.scale;
+}, { passive: false });
+container.addEventListener('gestureend', e => {
+  if (!pinch) return; e.preventDefault();
+  $('#viewer').style.transform = ''; $('#viewer').style.transformOrigin = '';
+  const f = pinch.scale || 1; const at = [pinch.x, pinch.y]; pinch = null;
+  if (Math.abs(f - 1) > 0.03) viewer.updateScale({ scaleFactor: f, origin: at });
+}, { passive: false });
+api.onOpenRequest?.(({ file, page }) => {
+  if (file === S.path && page) { if (page >= 1 && page <= S.doc.numPages) viewer.currentPageNumber = page; }
+  else openFile(file, { page });
+});
+// keep the text selection when clicking toolbar / popup buttons
+for (const el of [pop, $('#toolbar')]) el.addEventListener('mousedown', e => { if (!e.target.closest('input, textarea, select')) e.preventDefault(); });
+document.addEventListener('mousedown', e => { if (popState && !pop.contains(e.target) && !container.contains(e.target)) hidePop(); });
+container.addEventListener('scroll', () => { if (popState && !pop.contains(document.activeElement)) hidePop(); }, { passive: true });
+container.addEventListener('wheel', e => {
+  if (!e.ctrlKey || !S.doc) return;
+  e.preventDefault();
+  viewer.updateScale({ scaleFactor: e.deltaY < 0 ? 1.1 : 1 / 1.1, origin: [e.clientX, e.clientY], drawingDelay: 250 });
+}, { passive: false });
+
+document.addEventListener('keydown', e => {
+  const typing = e.target.closest?.('input, textarea, select');
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (k === 'o') { e.preventDefault(); chooseAndOpen(); return; }
+    if (k === 's') { e.preventDefault(); saveToPdf(); return; }
+    if (k === 'f') { e.preventDefault(); const sel = getSelection().toString().trim(); if (sel && sel.length < 80) $('#findInput').value = sel; $('#findInput').focus(); $('#findInput').select(); return; }
+    if (k === 'b') { e.preventDefault(); showSidebar($('#sidebar').classList.contains('hidden')); return; }
+    if (k === 'd' && e.shiftKey) { e.preventDefault(); setNight(!document.body.classList.contains('night')); return; }
+    if (k === 'd') { e.preventDefault(); const t = getSelection().toString().trim(); if (t) panelDefine(cleanTerm(t)); else { showSidebar(true); selectTab('dict'); } return; }
+    if (k === 'm') { e.preventDefault(); showNotes($('#notesPanel').classList.contains('hidden')); return; }
+    if (k === 'n') { e.preventDefault(); api.newWindow(null); return; }
+    if (k === 'i' && e.shiftKey) { api.toggleDevtools(); return; }
+    if (k === '=' || k === '+') { e.preventDefault(); viewer.increaseScale(); return; }
+    if (k === '-') { e.preventDefault(); viewer.decreaseScale(); return; }
+    if (k === '0') { e.preventDefault(); viewer.currentScaleValue = 'page-width'; return; }
+  }
+  if (e.key === 'F11') { e.preventDefault(); api.toggleFullscreen(); return; }
+  if (typing) return;
+  if (e.key === 'Escape') { hidePop(); getSelection().removeAllRanges(); return; }
+  if (!S.doc) return;
+  if (k === 'h' && !getSelection().isCollapsed) { e.preventDefault(); createFromSelection(S.color); hidePop(); return; }
+  if (k === 'n' && !getSelection().isCollapsed) { e.preventDefault(); const a = createFromSelection(S.color); if (a) showAnnotPop(a, true); return; }
+  if (k === 'r' && !e.ctrlKey) { viewer.pagesRotation = (viewer.pagesRotation + 90) % 360; return; }
+  if (e.key === 'Home' && !e.ctrlKey) { viewer.currentPageNumber = 1; e.preventDefault(); return; }
+  if (e.key === 'End' && !e.ctrlKey) { viewer.currentPageNumber = S.doc.numPages; e.preventDefault(); return; }
+  if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && container.scrollWidth <= container.clientWidth + 2) {
+    e.preventDefault(); e.key === 'ArrowRight' ? viewer.nextPage() : viewer.previousPage(); return;
+  }
+});
+
+// drag & drop
+document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragover'); });
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragover'); });
+document.addEventListener('drop', e => {
+  e.preventDefault(); document.body.classList.remove('dragover');
+  const files = [...e.dataTransfer.files].filter(f => /\.pdf$/i.test(f.name)).map(f => api.pathForFile(f));
+  if (!files.length) return;
+  if (S.doc) files.forEach(f => api.newWindow(f)); else { openFile(files[0]); files.slice(1).forEach(f => api.newWindow(f)); }
+});
+
+api.onSaveAndClose(async () => { if (await saveToPdf()) api.closeNow(); });
+
+// ---------------- start ----------------
+function renderRecent() {
+  const r = (S.settings.recent || []).slice(0, 10);
+  $('#recent').innerHTML = r.length ? '<div class="muted small" style="margin:10px 0 4px">Recent</div>' + r.map(p => {
+    const name = api.displayName(p);
+    return `<div class="ritem" data-p="${esc(p)}"><span>${esc(name)}</span></div>`;
+  }).join('') : '';
+  $('#recent').querySelectorAll('.ritem').forEach(el => el.onclick = () => openFile(el.dataset.p));
+}
+const init = await api.init();
+S.settings = init.settings;
+S.color = COLORS.includes(init.settings.color) ? init.settings.color : COLORS[0];
+renderColorPick();
+setDictStatus(init.dict, init.dictError);
+showSidebar(init.settings.sidebar === true || (init.settings.sidebar !== false && innerWidth >= 1100));
+showNotes(init.settings.notesPanel === true || (init.settings.notesPanel !== false && innerWidth >= 1300));
+if (init.settings.night) setNight(true);
+renderRecent();
+renderNotes();
+$('#welcomeBooks').onclick = () => (S.settings.books ? browseBooks('') : setBooksFolder());
+$('#welcomeBooks').textContent = S.settings.books ? 'Books folder: ' + S.settings.books.name : 'Set a books folder…';
+updateRepoButton();
+if (init.file) openFile(init.file, { page: init.page });
+if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
+window.__lex = { S, viewer, openFile, saveToPdf, createFromSelection, eventBus };

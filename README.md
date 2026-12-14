@@ -1,0 +1,36 @@
+# Lex Reader for iPhone and iPad (v0.3.0)
+
+The Windows Lex Reader (Electron + pdf.js) wrapped for iOS with Capacitor. The reading UI is the same code as on Windows
+(`web/app.js`, `web/index.html`, `web/styles.css`, with small iOS patches); `web/ios-bridge.js` replaces Electron's
+`preload.js`/`main.js`, and `ios/App/App/CapacitorView.swift` is the native part (files, folders, dictionary).
+
+## What works on iOS
+- Fast PDF viewing (pdf.js reads the PDF in 1 MB pieces straight from the file, so large books open quickly). Pinch to zoom.
+- Press and hold a word: the Kindle-style popup shows its meaning from all four law dictionaries (tabs per dictionary, clickable cross-references). Dictionary panel with search and full-text search.
+- Highlights (5 colours) and notes. They are saved instantly to a notes file, and **Save** writes them into the PDF as an incremental update (the original bytes are never rewritten), exactly like the Windows app.
+- Notes repository: one Markdown note per book in an Obsidian vault, Logseq graph or any folder, with the same `lex-reader:start/end` markers as Windows, so both apps can update the same note.
+- Open PDFs from the Files app (Google Drive, iCloud Drive, On My iPhone), from a "books folder", or with "Open in Lex Reader" / Share from Files. `lexreader://open?file=…&page=…` links open the book at the page.
+- iPad with a keyboard: ⌘S, ⌘F, ⌘D, ⌘B, ⌘M work as Ctrl shortcuts do on Windows.
+
+## Where things are kept on the iPhone
+- Dictionary: you pick `law_dictionaries.sqlite` once (e.g. from Google Drive). The app copies it into its own storage (about 136 MB, excluded from iCloud backup) and re-copies it when the Drive file changes. It is never bundled in the app.
+- Notes file (`<book>.pdf.notes.json`): next to the PDF when the PDF is in your connected books folder; otherwise inside the app (always also kept there as a backup).
+- Settings and a save log (`save-log.jsonl`, byte size before each PDF save) are in the app's Application Support folder.
+
+## Build (no Mac needed)
+GitHub Actions builds it on a GitHub-hosted Mac: `.github/workflows/ios.yml`.
+- Every run produces `LexReader-unsigned-ipa` (download from the run's Artifacts) for sideloading with Sideloadly/AltStore.
+- With the secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM_ID` set, it also signs the app and uploads it to TestFlight.
+
+On a Mac instead: `npm ci && npm run sync`, then open `ios/App/App.xcodeproj` in Xcode 26+, choose your team and run.
+Capacitor's CLI needs Node 24+.
+
+## Layout
+- `web/` UI source (copied to `www/` by `scripts/build-web.mjs` together with the pdf.js legacy build)
+- `ios/` Xcode project (Capacitor 9, Swift Package Manager, iOS 16+). Native code: `ios/App/App/CapacitorView.swift`; file-open hook in `App.swift`; PDF document type and `lexreader://` scheme in `Info.plist`.
+- Bundle id `local.manuj.lexreader` (change it in Xcode / `capacitor.config.json` if Apple asks for a different one).
+
+## Known limits
+- Google Drive's Files provider usually does not let apps pick whole folders, so a vault or books folder on Google Drive may be greyed out. Single PDFs from Drive work. For the notes repository use a folder Obsidian on iOS can also open (iCloud Drive/Obsidian or On My iPhone/Obsidian).
+- Whether Google Drive accepts in-place writes from other apps varies by Drive app version: try Save on a copy of a PDF first and check the highlights show in another app.
+- No EPUB yet; highlights only (no ink/underline/text boxes), as on Windows.

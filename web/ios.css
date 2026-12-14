@@ -1,0 +1,32 @@
+/* Lex Reader for iOS: touch sizes, safe areas, and panels that overlay the page on narrow screens. */
+:root { font-family: -apple-system, system-ui, sans-serif; font-size: 15px; -webkit-text-size-adjust: 100%; }
+html, body { overscroll-behavior: none; }
+body { padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+#status { padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
+button, select, input { min-height: 36px; }
+button.icon { min-width: 38px; font-size: 17px; }
+.swatch { width: 26px; height: 26px; }
+#pop .swatch { width: 30px; height: 30px; }
+#pop button { min-height: 38px; }
+input[type=text], input[type=search], select, textarea { font-size: 16px; } /* 16px stops Safari zooming into inputs */
+#toolbar { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+#toolbar::-webkit-scrollbar { display: none; }
+#toolbar > * { flex-shrink: 0; }
+#viewerContainer { -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
+.textLayer { -webkit-touch-callout: none; }
+.blist { max-height: 60vh; overflow: auto; min-width: min(520px, 86vw); margin-bottom: 10px; }
+.blist a { display: flex; justify-content: space-between; gap: 10px; padding: 11px 6px; border-bottom: 1px solid var(--line); color: var(--fg); text-decoration: none; cursor: pointer; }
+.blist small { color: var(--muted); }
+.ritem { padding: 10px 6px; }
+#welcome { padding-left: 16px; padding-right: 16px; }
+@media (max-width: 1099px) {
+  #sidebar, #notesPanel { position: absolute; top: calc(env(safe-area-inset-top) + 50px); bottom: 0; z-index: 30; box-shadow: 0 0 24px rgba(0,0,0,.5); }
+  #sidebar { left: 0; width: min(340px, 88vw); }
+  #notesPanel { right: 0; width: min(380px, 92vw); }
+  #main { position: relative; }
+}
+@media (max-width: 700px) {
+  #findInput { width: 130px; }
+  #findCount, #btnRotate, #zoomSelect, #btnZoomOut, #btnZoomIn, #toolbar .sep { display: none; }
+  #pop { max-width: 96vw; }
+}

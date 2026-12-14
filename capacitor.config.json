@@ -1,0 +1,10 @@
+{
+  "appId": "local.manuj.lexreader",
+  "appName": "Lex Reader",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false,
+    "allowsLinkPreview": false
+  }
+}

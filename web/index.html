@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' data: blob:">
+<title>Lex Reader</title>
+<link rel="stylesheet" href="pdfjs/web/pdf_viewer.css">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="ios.css">
+</head>
+<body>
+<header id="toolbar">
+  <button id="btnSidebar" class="icon" title="Sidebar (Ctrl+B)">☰</button>
+  <button id="btnOpen" title="Open PDF (Ctrl+O)">Open</button>
+  <button id="btnSave" title="Save highlights and notes into the PDF (Ctrl+S)" disabled>Save</button>
+  <span class="sep"></span>
+  <button id="btnPrev" class="icon" title="Previous page">‹</button>
+  <input id="pageInput" type="text" value="" title="Page number" autocomplete="off">
+  <span id="pageCount">/ 0</span>
+  <button id="btnNext" class="icon" title="Next page">›</button>
+  <span class="sep"></span>
+  <button id="btnZoomOut" class="icon" title="Zoom out (Ctrl+-)">−</button>
+  <select id="zoomSelect" title="Zoom">
+    <option value="auto">Auto</option>
+    <option value="page-width">Fit width</option>
+    <option value="page-fit">Fit page</option>
+    <option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option>
+    <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option>
+    <option value="custom" hidden></option>
+  </select>
+  <button id="btnZoomIn" class="icon" title="Zoom in (Ctrl+=)">+</button>
+  <button id="btnRotate" class="icon" title="Rotate (R)">⟳</button>
+  <span class="sep"></span>
+  <div id="findBox">
+    <input id="findInput" type="search" placeholder="Find in document (Ctrl+F)" autocomplete="off">
+    <button id="findPrev" class="icon" title="Previous match (Shift+Enter)">▲</button>
+    <button id="findNext" class="icon" title="Next match (Enter)">▼</button>
+    <span id="findCount"></span>
+  </div>
+  <span class="grow"></span>
+  <div id="colorPick" title="Highlight colour"></div>
+  <button id="btnHighlight" title="Highlight selection (H)">Highlight</button>
+  <button id="btnNight" class="icon" title="Night mode (Ctrl+Shift+D)">☾</button>
+  <button id="btnDict" title="Dictionary panel (Ctrl+D)">Dictionary</button>
+  <button id="btnNotes" title="Notes panel (Ctrl+M)">Notes</button>
+  <button id="btnRepo" title="Notes repository: where your highlights and notes are synced as Markdown (Obsidian, Logseq or any folder)">Repository</button>
+</header>
+
+<main id="main">
+  <aside id="sidebar" class="panel">
+    <nav class="tabs">
+      <button data-tab="thumbs" class="active">Pages</button>
+      <button data-tab="outline">Contents</button>
+      <button data-tab="dict">Dictionary</button>
+    </nav>
+    <div id="tab-thumbs" class="tabBody"><div id="thumbs"></div></div>
+    <div id="tab-outline" class="tabBody hidden"><div id="outline"><p class="muted">No table of contents in this PDF.</p></div></div>
+    <div id="tab-dict" class="tabBody hidden">
+      <div class="dictSearch">
+        <input id="dictInput" type="search" placeholder="Look up a legal term…" autocomplete="off">
+        <label class="muted small"><input id="dictFull" type="checkbox"> search inside definitions</label>
+      </div>
+      <div id="dictStatus" class="muted small"></div>
+      <div id="dictResults"></div>
+      <div id="dictEntry"></div>
+    </div>
+  </aside>
+
+  <section id="viewerWrap">
+    <div id="viewerContainer" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
+    <div id="welcome">
+      <h1>Lex Reader</h1>
+      <p class="muted">Open a PDF from the Files app (Google Drive, iCloud Drive, On My iPhone).</p>
+      <button id="welcomeOpen" class="primary">Open PDF…</button> <button id="welcomeBooks">Set a books folder…</button>
+      <div id="recent"></div>
+      <div id="welcomeDict" class="muted small"></div>
+      <div class="tips muted small">
+        <b>Tips:</b> press and hold a word to select it: its legal meaning appears below · tap a colour to highlight, Note to add a note ·
+        Save writes highlights into the PDF · pinch to zoom · with a keyboard, ⌘S / ⌘F / ⌘D work as on Windows
+      </div>
+    </div>
+  </section>
+
+  <aside id="notesPanel" class="panel hidden">
+    <div class="notesHead">
+      <b>Highlights &amp; notes</b> <span id="notesCount" class="muted"></span>
+      <span class="grow"></span>
+      <button id="btnOpenRepo" class="hidden" title="Open this book's note in your notes app">Open note</button>
+      <button id="btnExport" title="Save highlights and notes as a Markdown file anywhere">Export .md</button>
+    </div>
+    <input id="notesFilter" type="search" placeholder="Filter notes…" autocomplete="off">
+    <div id="notesList"></div>
+  </aside>
+</main>
+
+<footer id="status"><span id="statusText">Ready</span><span class="grow"></span><span id="saveState"></span></footer>
+
+<div id="pop" class="hidden"></div>
+<div id="modal" class="hidden"><div class="modalBox"><div id="modalBody"></div></div></div>
+<div id="busy" class="hidden"><div class="busyBox"><div class="spinner"></div><span id="busyText">Working…</span></div></div>
+
+<script src="capacitor.js"></script>
+<script src="ios-bridge.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

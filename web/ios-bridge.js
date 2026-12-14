@@ -1,0 +1,224 @@
+// Lex Reader for iOS: implements the same window.api the Windows (Electron) app exposes from preload.js,
+// on top of the native LexFiles plugin (see ios/App/App/CapacitorView.swift).
+(() => {
+  'use strict';
+  const Cap = window.Capacitor;
+  const L = window.__LEX_MOCK || window.capacitorExports.registerPlugin('LexFiles'); // __LEX_MOCK: browser test harness only
+  window.LEX_IOS = true;
+
+  const DICT_LABELS = {
+    advanced_law_lexicon_7e: 'Advanced Law Lexicon',
+    blacks_law_dictionary_10e: "Black's",
+    oxford_dictionary_of_law_10e: 'Oxford',
+    collins_law_dictionary_2e: 'Collins',
+  };
+  const DEFAULT_ORDER = ['advanced_law_lexicon_7e', 'blacks_law_dictionary_10e', 'oxford_dictionary_of_law_10e', 'collins_law_dictionary_2e'];
+  let settings = { recent: [], positions: {}, dictOrder: DEFAULT_ORDER, author: 'Reader', theme: 'light', sidebar: false, notesPanel: false };
+  let names = { docs: {}, folders: {} };
+  let dict = null, dictError = null;
+
+  // ---------- settings ----------
+  let saveTimer = null;
+  function saveSettings() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => L.appWrite({ name: 'settings.json', text: JSON.stringify(settings) }).catch(() => {}), 300);
+  }
+  function displayName(id) {
+    if (!id) return '';
+    if (names.docs[id]) return names.docs[id];
+    return String(id).split('/').pop();
+  }
+
+  // ---------- dictionary (same queries as the Windows app's main.js) ----------
+  const q = async (sql, params = []) => (await L.dictQuery({ sql, params })).rows;
+  const COLS = 'id, dictionary, dict_key, headword, parent, definition, pdf_page, printed_page';
+  function norm(h) {
+    h = String(h).replace(/[“”‘’"']/g, '');
+    return h.replace(/\s+/g, ' ').replace(/^[ .,;:]+|[ .,;:]+$/g, '').toLowerCase();
+  }
+  function variants(t) {
+    const n = norm(t);
+    const s = new Set([n]);
+    const add = x => { if (x && x.length > 1) s.add(x); };
+    add(n.replace(/-/g, ' ')); add(n.replace(/-/g, ''));
+    if (n.endsWith('ies')) add(n.slice(0, -3) + 'y');
+    if (n.endsWith('es')) add(n.slice(0, -2));
+    if (n.endsWith('s') && !n.endsWith('ss')) add(n.slice(0, -1));
+    if (n.endsWith('ied')) add(n.slice(0, -3) + 'y');
+    if (n.endsWith('ed')) { add(n.slice(0, -2)); add(n.slice(0, -1)); }
+    if (n.endsWith('ing')) { add(n.slice(0, -3)); add(n.slice(0, -3) + 'e'); }
+    if (n.endsWith('ly')) add(n.slice(0, -2));
+    return [...s];
+  }
+  const orderKey = k => { const i = (settings.dictOrder || DEFAULT_ORDER).indexOf(k); return i < 0 ? 99 : i; };
+  const decorate = r => ({ ...r, label: DICT_LABELS[r.dict_key] || r.dictionary });
+  function ftsQuery(text, field) {
+    const words = String(text).replace(/["*():^]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 8);
+    if (!words.length) return null;
+    const phrase = '"' + words.join(' ') + '"';
+    return field ? `${field}:${phrase}` : phrase;
+  }
+  async function loadDict(info) {
+    if (info && !info.error && !info.cancelled) { dict = { path: info.name, cached: true, count: info.count }; dictError = null; }
+    else if (info && info.error) { dict = null; dictError = info.error; }
+  }
+  async function search(text, fulltext = false) {
+    if (!dict) return { error: dictError || 'Dictionary not loaded', results: [] };
+    const n = norm(text); const seen = new Set(); const out = [];
+    const push = r => { if (!seen.has(r.id)) { seen.add(r.id); out.push(decorate(r)); } };
+    if (n && !fulltext) for (const r of await q('SELECT id, dict_key, headword, parent FROM entries WHERE lookup >= ? AND lookup < ? ORDER BY lookup LIMIT 40', [n, n + '￿'])) push(r);
+    const fq = ftsQuery(text, fulltext ? null : 'headword');
+    if (fq && out.length < 40) {
+      try { for (const r of await q('SELECT e.id, e.dict_key, e.headword, e.parent FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid WHERE entries_fts MATCH ? ORDER BY rank LIMIT 60', [fq])) push(r); } catch {}
+    }
+    return { results: out.slice(0, 60) };
+  }
+  async function lookup(term) {
+    if (!dict) return { error: dictError || 'Dictionary not loaded' };
+    const seen = new Set(); const results = [];
+    for (const v of variants(term)) {
+      for (const r of await q(`SELECT ${COLS} FROM entries WHERE lookup = ? LIMIT 60`, [v])) if (!seen.has(r.id)) { seen.add(r.id); results.push(decorate(r)); }
+      if (results.length) break;
+    }
+    results.sort((a, b) => orderKey(a.dict_key) - orderKey(b.dict_key) || a.id - b.id);
+    let suggestions = [];
+    if (!results.length) suggestions = (await search(term)).results;
+    return { term, results, suggestions };
+  }
+  async function entry(id) {
+    if (!dict) return { error: dictError };
+    const r = (await q(`SELECT ${COLS} FROM entries WHERE id = ?`, [id]))[0];
+    if (!r) return { error: 'Entry not found' };
+    const xr = await q('SELECT x.ref_text, x.match, x.target, t.headword AS target_headword, t.dict_key AS target_dict FROM xrefs x LEFT JOIN entries t ON t.id = x.target WHERE x.src = ? ORDER BY x.id', [id]);
+    return { ...decorate(r), xrefs: xr.map(x => ({ ...x, target_label: DICT_LABELS[x.target_dict] || '' })) };
+  }
+
+  // ---------- notes repository ----------
+  const START = '<!-- lex-reader:start (generated; edit outside these markers) -->';
+  const END = '<!-- lex-reader:end -->';
+  async function writeRepoNote(rel, body) {
+    const repo = settings.repo;
+    if (!repo?.path) return { skipped: true };
+    const old = (await L.folderReadText({ id: repo.path, rel })).text ?? null;
+    const block = START + '\n' + body.generated.trim() + '\n' + END;
+    let out;
+    if (old && old.includes(START) && old.includes(END)) out = old.slice(0, old.indexOf(START)) + block + old.slice(old.indexOf(END) + END.length);
+    else if (old) out = old.replace(/\s*$/, '\n\n') + block + '\n';
+    else out = (body.header || '') + block + '\n\n' + (body.footer || '');
+    if (out !== old) await L.folderWriteText({ id: repo.path, rel, text: out });
+    return { file: rel, changed: out !== old };
+  }
+
+  // ---------- incoming files and links ----------
+  const openListeners = [];
+  async function drainIncoming() {
+    const { items } = await L.takePending();
+    for (const it of items) {
+      let req = null;
+      if (it.kind === 'file') { names.docs[it.id] = it.name; req = { file: it.id, page: null }; }
+      else if (it.kind === 'url') {
+        try { const u = new URL(it.url); if (u.protocol === 'lexreader:') req = { file: u.searchParams.get('file'), page: Number(u.searchParams.get('page')) || null }; } catch {}
+      }
+      if (req?.file) openListeners.forEach(cb => cb(req));
+    }
+    return items;
+  }
+  L.addListener('incoming', () => drainIncoming());
+
+  // base64 for appendPdf (only the small appended tail goes over the bridge, never the whole PDF)
+  function toB64(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  window.api = {
+    async init() {
+      try { const t = (await L.appRead({ name: 'settings.json' })).text; if (t) Object.assign(settings, JSON.parse(t)); } catch {}
+      try { names = await L.names(); } catch {}
+      await loadDict(await L.dictInfo());
+      // refresh the local dictionary copy if the original on Drive changed (in the background)
+      L.refreshDictionary().then(loadDict).catch(() => {});
+      const first = [];
+      openListeners.push(r => first.push(r));
+      await drainIncoming();
+      openListeners.length = 0;
+      const f = first[first.length - 1];
+      return { settings, dict, dictError, file: f?.file || null, page: f?.page || null };
+    },
+    async openDialog() {
+      const r = await L.pickPdfs();
+      if (r.cancelled) return [];
+      r.files.forEach(f => { names.docs[f.id] = f.name; });
+      return r.files.map(f => f.id);
+    },
+    async fileInfo(id) {
+      const r = await L.docInfo({ id });
+      names.docs[id] = r.name;
+      return { name: r.name, size: r.size, mtime: r.mtime, url: Cap.convertFileSrc(r.path), path: id };
+    },
+    async appendPdf(id, size, tail) { return L.appendPdf({ id, expectedSize: size, data: toB64(tail) }); },
+    async notesRead(id) {
+      const r = await L.sidecarRead({ id });
+      let data = null; try { data = r.text ? JSON.parse(r.text) : null; } catch {}
+      return { data, file: r.file };
+    },
+    async notesWrite(id, data) { return L.sidecarWrite({ id, text: JSON.stringify(data, null, 1) }); },
+    async saveText(defaultPath, text) {
+      const r = await L.exportText({ name: String(defaultPath).split('/').pop(), text });
+      return r.cancelled ? null : r.name;
+    },
+    async settingsSet(patch) { Object.assign(settings, patch); saveSettings(); return settings; },
+    async recentAdd(id) {
+      settings.recent = [id, ...settings.recent.filter(x => x !== id)].slice(0, 20); saveSettings(); return settings.recent;
+    },
+    async positionSet(id, pos) { settings.positions[id] = pos; saveSettings(); },
+    dictLookup: lookup,
+    dictSearch: search,
+    dictEntry: entry,
+    async dictChoose() {
+      try { await loadDict(await L.pickDictionary()); } catch (e) { dict = null; dictError = 'Could not copy the dictionary: ' + e.message; }
+      return { dict, dictError };
+    },
+    async dictReload() { await loadDict(await L.dictInfo()); return { dict, dictError }; },
+    async confirm(opts) { return window.confirm(opts.message) ? 0 : 1; },
+    setDirty() {},
+    closeNow() {},
+    newWindow(f) { if (f) openListeners.forEach(cb => cb({ file: f, page: null })); },
+    toggleDevtools() {},
+    toggleFullscreen() {},
+    showInFolder() {},
+    copy(t) { L.copyText({ text: t }); },
+    pathForFile() { return null; },
+    async repoChoose() {
+      const r = await L.pickFolder();
+      if (r.cancelled) return null;
+      names.folders[r.id] = r.name;
+      const kind = r.obsidian ? 'obsidian' : r.logseq ? 'logseq' : 'folder';
+      return { path: r.id, kind, subfolder: kind === 'logseq' ? 'pages' : 'Reading Notes', name: r.name, git: r.git };
+    },
+    repoSync: (pdf, rel, body) => writeRepoNote(rel, body),
+    async repoOpen(rel) {
+      const repo = settings.repo; if (!repo) return;
+      let url = null;
+      if (repo.kind === 'obsidian') url = `obsidian://open?vault=${encodeURIComponent(repo.name)}&file=${encodeURIComponent(rel.replace(/\.md$/i, ''))}`;
+      else if (repo.kind === 'logseq') url = `logseq://graph/${encodeURIComponent(repo.name)}?page=${encodeURIComponent(rel.replace(/^pages\//, '').replace(/\.md$/i, ''))}`;
+      if (url) await L.openExternal({ url });
+    },
+    currentFile() {},
+    onGotoPage() {},
+    onSaveAndClose() {},
+    // iOS additions
+    onOpenRequest(cb) { openListeners.push(cb); },
+    displayName,
+    async booksFolderChoose() {
+      const r = await L.pickFolder();
+      if (r.cancelled) return null;
+      names.folders[r.id] = r.name;
+      settings.books = { id: r.id, name: r.name }; saveSettings();
+      return settings.books;
+    },
+    async booksList(rel) { return (await L.folderList({ id: settings.books.id, rel: rel || '' })).items; },
+    booksDocId(rel) { return `f:${settings.books.id}/${rel}`; },
+  };
+})();

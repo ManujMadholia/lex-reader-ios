@@ -1,0 +1,18 @@
+{
+  "name": "lex-reader-ios",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Lex Reader for iPhone and iPad (Capacitor wrapper around the Lex Reader web UI)",
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs",
+    "sync": "node scripts/build-web.mjs && npx cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}
