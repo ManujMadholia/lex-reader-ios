@@ -26,7 +26,7 @@ Setting `showPdfHighlights` (default `false`): the notes list shows only origin 
   ],
   "notes": [
     { "id": "uuid", "text": "Markdown allowed", "color": "#fff176", "created": "ISO", "modified": "ISO",
-      "links": [ { "doc": "<document id>", "page": 12, "annotation": "<annotation id or null>" } ] }
+      "links": [ { "doc": "<document id>", "page": 12, "annotation": "<annotation id or null>", "quote": "selected text (optional)" } ] }
   ],
   "activeDoc": "<document id>",
   "imports": [ { "device": "windows", "folder": "G:\\..." } ]
@@ -36,6 +36,7 @@ Setting `showPdfHighlights` (default `false`): the notes list shows only origin 
 - Save location: the imported folder if the app can write there; otherwise `<notes repo>/.lexreader/projects/<Project name>.lexproject.json`
   (Windows without a repo: `%APPDATA%\Lex Reader\.lexreader\projects\`, moved once a repo is chosen). The iPad also mirrors it inside the app.
 - A document that doesn't resolve is matched by file name inside the project's folder tree, otherwise shown as "not found — relink".
+- The selected text of a project note is stored as `links[].quote`. iPad 0.4.0 wrote it as a note-level `quote`; both apps read both places.
 - No shared index file: each app keeps its own list of known project files.
 - Project notes live only in the project file; highlights stay in each PDF's sidecar (a PDF in two projects shares its highlights).
 

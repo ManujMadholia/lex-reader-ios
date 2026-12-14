@@ -1079,6 +1079,7 @@ api.onSaveAndClose(async () => { if (await saveToPdf()) api.closeNow(); });
 // ---------------- projects (LiquidText-style workspaces; format lex-project/1, see PROJECTS.md) ----------------
 S.notesMode = 'pdf';
 const now = () => new Date().toISOString();
+const noteQuote = n => n.links?.find(l => l.quote)?.quote || n.quote || '';   // Windows and iPad 0.4.1+ keep it in links[].quote
 function projDocOf(loc) { return S.project?.documents.find(d => d.locators?.ios === loc); }
 function docEntry(f, rel) {
   return { id: newId(), path: rel || null, name: f.name, added: now(), locators: { ios: f.id } };
@@ -1179,15 +1180,15 @@ async function renderProjectNotes() {
     const l = n.links?.[0]; const d = l && p.documents.find(x => x.id === l.doc);
     return `<div class="ncard pnote" data-id="${n.id}" style="border-left-color:${n.color || '#90caf9'}">
       ${l ? `<div class="plink" data-doc="${l.doc}" data-page="${l.page || ''}">${esc(d ? d.name.replace(/\.pdf$/i, '') : 'PDF')}${l.page ? ', p. ' + l.page : ''}${n.quote ? '' : ''}</div>` : ''}
-      ${n.quote ? `<div class="quote">${esc(n.quote)}</div>` : ''}
+      ${noteQuote(n) ? `<div class="quote">${esc(noteQuote(n))}</div>` : ''}
       <div class="note${n.text ? '' : ' empty'}">${n.text ? esc(n.text) : 'Write the note…'}</div>
       <div class="meta"><span class="muted">${esc((n.modified || '').slice(0, 10))}</span><span class="grow"></span><button data-a="del">Delete</button></div></div>`;
   }).join('') || '<p class="muted small">No project notes yet.</p>';
   html += `<div class="pgHead">Highlights in this project</div><div id="pnHl" class="muted small">Loading…</div>`;
   box.innerHTML = html;
   box.querySelector('#pnAdd').onclick = () => {
-    const n = { id: newId(), text: '', color: S.color, created: now(), modified: now(), links: cur ? [{ doc: cur.id, page: viewer.currentPageNumber, annotation: null }] : [] };
-    if (quote) n.quote = quote;
+    const n = { id: newId(), text: '', color: S.color, created: now(), modified: now(), links: cur ? [{ doc: cur.id, page: viewer.currentPageNumber, annotation: null, ...(quote ? { quote } : {}) }] : [] };
+    if (quote && !cur) n.quote = quote;
     p.notes.push(n); saveProject(); renderProjectNotes().then(() => { const c = box.querySelector(`.pnote[data-id="${n.id}"] .note`); if (c) editProjectNote(c, n); });
   };
   box.querySelectorAll('.pnote').forEach(card => {
@@ -1228,7 +1229,7 @@ function buildProjectNote() {
   for (const n of p.notes) {
     const l = n.links?.[0]; const d = l && p.documents.find(x => x.id === l.doc);
     g += `\n${n.text || '(empty)'}\n`;
-    if (n.quote) g += `> ${n.quote.replace(/\s+/g, ' ')}\n`;
+    if (noteQuote(n)) g += `> ${noteQuote(n).replace(/\s+/g, ' ')}\n`;
     if (d) g += `— [${d.name.replace(/\.pdf$/i, '')}, p. ${l.page}](${link(d, l.page)})\n`;
   }
   return { header: `---\ntitle: "${p.name.replace(/"/g, "'")}"\ntags: [reading-project]\n---\n# ${p.name}\n\n`, generated: g };
