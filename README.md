@@ -15,6 +15,7 @@ The Windows Lex Reader (Electron + pdf.js) wrapped for iOS with Capacitor. The r
 ## Where things are kept on the iPhone
 - Dictionary: you pick `law_dictionaries.sqlite` once (e.g. from Google Drive). The app copies it into its own storage (about 136 MB, excluded from iCloud backup) and re-copies it when the Drive file changes. It is never bundled in the app.
 - Notes file (`<book>.pdf.notes.json`): next to the PDF when the PDF is in your connected books folder; otherwise inside the app (always also kept there as a backup).
+- Backup that survives deleting the app: every notes file and the settings are also copied to `.lexreader/` inside your notes repository (Obsidian/Logseq ignore dot folders). After a reinstall, choose the same repository and open the same PDF: highlights come back. Highlights saved into the PDF itself come back regardless.
 - Settings and a save log (`save-log.jsonl`, byte size before each PDF save) are in the app's Application Support folder.
 
 ## Build (no Mac needed)

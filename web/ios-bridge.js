@@ -21,7 +21,11 @@
   let saveTimer = null;
   function saveSettings() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => L.appWrite({ name: 'settings.json', text: JSON.stringify(settings) }).catch(() => {}), 300);
+    saveTimer = setTimeout(() => {
+      const text = JSON.stringify(settings);
+      L.appWrite({ name: 'settings.json', text }).catch(() => {});
+      backupWrite('settings.json', text);
+    }, 300);
   }
   function displayName(id) {
     if (!id) return '';
@@ -109,6 +113,29 @@
     return { file: rel, changed: out !== old };
   }
 
+  // ---------- backup in the notes repository (survives deleting and reinstalling the app) ----------
+  // <repo>/.lexreader/notes/<pdf name>.notes.json and <repo>/.lexreader/settings.json. Obsidian and Logseq ignore dot folders.
+  const backupKey = name => String(name || 'Untitled').replace(/[\\/:*?"<>|#^[\]]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
+  const repoId = () => settings.repo?.path || null;
+  async function backupWrite(rel, text) {
+    const id = repoId(); if (!id) return;
+    try { await L.folderWriteText({ id, rel: '.lexreader/' + rel, text }); } catch {}
+  }
+  async function backupRead(rel) {
+    const id = repoId(); if (!id) return null;
+    try { return (await L.folderReadText({ id, rel: '.lexreader/' + rel })).text ?? null; } catch { return null; }
+  }
+  // after a fresh install, the first time a notes repository is chosen: bring back settings kept there
+  async function restoreSettings() {
+    const t = await backupRead('settings.json'); if (!t) return;
+    try {
+      const old = JSON.parse(t);
+      for (const k of ['dictOrder', 'author', 'color', 'night']) if (old[k] !== undefined) settings[k] = old[k];
+      // reading positions are kept by book name, so they still match after a reinstall
+      settings.namedPositions = { ...(old.namedPositions || {}), ...(settings.namedPositions || {}) };
+    } catch {}
+  }
+
   // ---------- incoming files and links ----------
   const openListeners = [];
   async function drainIncoming() {
@@ -155,24 +182,47 @@
     async fileInfo(id) {
       const r = await L.docInfo({ id });
       names.docs[id] = r.name;
+      const named = settings.namedPositions?.[backupKey(r.name)];
+      if (named && !settings.positions[id]) settings.positions[id] = named;
       return { name: r.name, size: r.size, mtime: r.mtime, url: Cap.convertFileSrc(r.path), path: id };
     },
     async appendPdf(id, size, tail) { return L.appendPdf({ id, expectedSize: size, data: toB64(tail) }); },
     async notesRead(id) {
       const r = await L.sidecarRead({ id });
-      let data = null; try { data = r.text ? JSON.parse(r.text) : null; } catch {}
-      return { data, file: r.file };
+      let text = r.text, file = r.file;
+      if (!text) {
+        // nothing in the app or beside the PDF (e.g. after reinstalling): use the copy in the notes repository
+        text = await backupRead('notes/' + backupKey(displayName(id)) + '.notes.json');
+        if (text) file = 'notes repository backup';
+      }
+      let data = null; try { data = text ? JSON.parse(text) : null; } catch {}
+      return { data, file };
     },
-    async notesWrite(id, data) { return L.sidecarWrite({ id, text: JSON.stringify(data, null, 1) }); },
+    async notesWrite(id, data) {
+      const text = JSON.stringify(data, null, 1);
+      const r = await L.sidecarWrite({ id, text });
+      backupWrite('notes/' + backupKey(displayName(id)) + '.notes.json', text);
+      return r;
+    },
     async saveText(defaultPath, text) {
       const r = await L.exportText({ name: String(defaultPath).split('/').pop(), text });
       return r.cancelled ? null : r.name;
     },
-    async settingsSet(patch) { Object.assign(settings, patch); saveSettings(); return settings; },
+    async settingsSet(patch) {
+      Object.assign(settings, patch);
+      // a newly chosen notes repository: bring back settings kept there (e.g. after reinstalling the app)
+      if (patch.repo?.path && settings.restoredFrom !== patch.repo.path) { await restoreSettings(); settings.restoredFrom = patch.repo.path; }
+      saveSettings();
+      return settings;
+    },
     async recentAdd(id) {
       settings.recent = [id, ...settings.recent.filter(x => x !== id)].slice(0, 20); saveSettings(); return settings.recent;
     },
-    async positionSet(id, pos) { settings.positions[id] = pos; saveSettings(); },
+    async positionSet(id, pos) {
+      settings.positions[id] = pos;
+      (settings.namedPositions ||= {})[backupKey(displayName(id))] = pos;
+      saveSettings();
+    },
     dictLookup: lookup,
     dictSearch: search,
     dictEntry: entry,
