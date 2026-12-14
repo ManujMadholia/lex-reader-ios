@@ -16,6 +16,7 @@
   <button id="btnSave" title="Save highlights and notes into the PDF (Ctrl+S)" disabled>Save</button>
   <button id="btnNotes" title="Highlights and notes (⌘M)">Notes</button>
   <button id="btnDict" title="Dictionary (⌘D)">Dictionary</button>
+  <button id="btnProjects" title="Projects: several PDFs with shared notes">Projects</button>
   <span class="sep"></span>
   <button id="btnPrev" class="icon" title="Previous page">‹</button>
   <input id="pageInput" type="text" value="" title="Page number" autocomplete="off">
@@ -46,6 +47,7 @@
   <button id="btnNight" class="icon" title="Night mode (Ctrl+Shift+D)">☾</button>
   <button id="btnRepo" title="Notes repository: where your highlights and notes are synced as Markdown (Obsidian, Logseq or any folder)">Repository</button>
 </header>
+<div id="projectBar" class="hidden"></div>
 
 <main id="main">
   <aside id="sidebar" class="panel">
@@ -89,9 +91,14 @@
       <button id="btnOpenRepo" class="hidden" title="Open this book's note in your notes app">Open note</button>
       <button id="btnExport" title="Save highlights and notes as a Markdown file anywhere">Export .md</button>
     </div>
-    <div id="notesWhere" class="muted small"></div>
-    <input id="notesFilter" type="search" placeholder="Filter notes…" autocomplete="off">
-    <div id="notesList"></div>
+    <div id="notesTabs" class="segs hidden"><button data-m="pdf" class="on">This PDF</button><button data-m="project">Project</button></div>
+    <div id="notesPdf">
+      <div id="notesWhere" class="muted small"></div>
+      <div class="nfRow"><input id="notesFilter" type="search" placeholder="Filter notes…" autocomplete="off">
+        <label class="small nfPdf"><input id="showPdfHl" type="checkbox"> Include the PDF's earlier highlights</label></div>
+      <div id="notesList"></div>
+    </div>
+    <div id="projectNotes" class="hidden"></div>
   </aside>
 </main>
 

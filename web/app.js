@@ -134,6 +134,8 @@ async function openFile(path, { keepView = false, page = null } = {}) {
   startBackgroundScan(token);
   if (old) setTimeout(() => { try { (old.destroy ? old.destroy() : old.loadingTask?.destroy()); } catch {} }, 1000);
   status(`${info.name} — ${doc.numPages} pages`);
+  renderProjectBar();
+  if (S.project && S.notesMode === 'project') renderProjectNotes();
   container.focus();
 }
 async function chooseAndOpen() {
@@ -344,6 +346,8 @@ function rectsMatch(a, b) {
 }
 
 // ---------------- annotations: model ----------------
+const originOf = a => a.origin || (a.imported ? 'pdf' : 'app');
+const listed = a => S.settings.showPdfHighlights || originOf(a) === 'app';
 function newId() { return crypto.randomUUID(); }
 function annotsOnPage(n) { return S.annots.filter(a => a.page === n); }
 function hasUnsaved() { return S.removed.length > 0 || S.annots.some(a => !a.synced && !(a.pdfRef && !S.scanned.has(a.page) && a.assumeSynced)); }
@@ -379,7 +383,7 @@ function createFromSelection(color, withNote) {
   const now = new Date().toISOString();
   const made = parts.filter(p => p.rects.length).map(p => ({
     id: newId(), page: p.page, rects: p.rects, color: color || S.color, text, note: '', group,
-    author: S.settings.author || '', created: now, modified: now, pdfRef: null, popupRef: null, synced: false,
+    author: S.settings.author || '', created: now, modified: now, pdfRef: null, popupRef: null, synced: false, origin: 'app',
   }));
   S.annots.push(...made);
   sel.removeAllRanges();
@@ -472,10 +476,12 @@ async function scanPage(n) {
       if (claimed.has(h.id) || removedRefs.has(h.id)) continue;
       items ??= await pageText(page);
       const rects = quadsToRects(h.quadPoints);
+      // a highlight Lex Reader wrote into the PDF carries the author "<name> · Lex Reader" (shared format, PROJECTS.md)
+      const t = h.titleObj?.str || '', ours = /Lex Reader\s*$/.test(t);
       S.annots.push({
         id: newId(), page: n, rects, color: rgbToHex(h.color || [255, 255, 0]), text: textUnderRects(items, rects),
-        note: h.contentsObj?.str || '', author: h.titleObj?.str || '', created: new Date().toISOString(), modified: h.modificationDate || '',
-        pdfRef: h.id, popupRef: h.popupRef || null, synced: true, imported: true,
+        note: h.contentsObj?.str || '', author: t.replace(/\s*·?\s*Lex Reader\s*$/, ''), created: new Date().toISOString(), modified: h.modificationDate || '',
+        pdfRef: h.id, popupRef: h.popupRef || null, synced: true, imported: !ours, origin: ours ? 'app' : 'pdf',
       });
       changedAny = true;
     }
@@ -526,7 +532,7 @@ async function saveToPdf() {
         structTreeParentId: null, popupRef: '', color: hexToRgb(a.color), opacity: 1, thickness: 12,
         quadPoints: new Float32Array(a.rects.flatMap(r => [r[0], r[3], r[2], r[3], r[0], r[1], r[2], r[1]])),
         outlines: a.rects.map(r => [r[0], r[1], r[2], r[1], r[2], r[3], r[0], r[3]]),
-        user: a.author || S.settings.author || '',
+        user: (a.author || S.settings.author || 'Reader') + ' · Lex Reader',
       };
       if (a.note) v.popup = { contents: a.note, deleted: false, rect: [view[2] + 1, ur[3] - 100, view[2] + 181, ur[3]] };
       put(v);
@@ -734,9 +740,12 @@ function renderNotes() {
   const seenGroups = new Set();
   const items = S.annots.filter(a => {
     if (a.group) { if (seenGroups.has(a.group)) return false; seenGroups.add(a.group); }
-    return !f || (a.text || '').toLowerCase().includes(f) || (a.note || '').toLowerCase().includes(f);
+    return listed(a) && (!f || (a.text || '').toLowerCase().includes(f) || (a.note || '').toLowerCase().includes(f));
   }).sort((a, b) => a.page - b.page || (b.rects[0]?.[3] ?? 0) - (a.rects[0]?.[3] ?? 0));
   $('#notesCount').textContent = S.annots.length ? `(${items.length})` : '';
+  const hiddenPdf = S.settings.showPdfHighlights ? 0 : S.annots.filter(a => originOf(a) === 'pdf').length;
+  $('#showPdfHl').checked = !!S.settings.showPdfHighlights;
+  $('#showPdfHl').parentElement.lastChild.textContent = ` Include the PDF's earlier highlights${hiddenPdf ? ` (${hiddenPdf})` : ''}`;
   if (!items.length) { list.innerHTML = `<p class="muted small">${S.doc ? (f ? 'No matches.' : (window.LEX_IOS ? 'Press and hold a word, then tap a colour to highlight or Note to add a note.' : 'Select text and press H to highlight, or N to add a note.')) : ''}</p>`; renderNotesWhere(); return; }
   const cur = viewer.currentPageNumber;
   let html = '', lastPage = 0;
@@ -807,7 +816,7 @@ function pageLink(page) { return `lexreader://open?file=${encodeURIComponent(S.p
 function fileUrl() { if (window.LEX_IOS) return pageLink(1); return 'file:///' + S.path.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:'); }
 function noteItems() {
   const seen = new Set();
-  return S.annots.filter(a => !a.group || (!seen.has(a.group) && seen.add(a.group)))
+  return S.annots.filter(a => listed(a) && (!a.group || (!seen.has(a.group) && seen.add(a.group))))
     .sort((a, b) => a.page - b.page || (b.rects[0]?.[3] ?? 0) - (a.rects[0]?.[3] ?? 0));
 }
 function buildNote(kind) {
@@ -947,6 +956,9 @@ $('#btnRepo').onclick = () => repoSetup(false);
 $('#btnOpenRepo').onclick = () => { if (S.path && S.settings.repo) api.repoOpen(repoRel()); };
 api.onGotoPage(n => { if (S.doc && n >= 1 && n <= S.doc.numPages) viewer.currentPageNumber = n; });
 $('#notesFilter').oninput = debounce(renderNotes, 150);
+$('#showPdfHl').onchange = e => { S.settings.showPdfHighlights = e.target.checked; api.settingsSet({ showPdfHighlights: e.target.checked }); renderNotes(); syncRepo(); };
+$('#btnProjects').onclick = () => projectsDialog();
+document.querySelectorAll('#notesTabs button').forEach(b => b.onclick = () => setNotesMode(b.dataset.m));
 $('#dictInput').oninput = dictSearch;
 $('#dictFull').onchange = dictSearch;
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => selectTab(b.dataset.tab));
@@ -1064,6 +1076,168 @@ document.addEventListener('drop', e => {
 
 api.onSaveAndClose(async () => { if (await saveToPdf()) api.closeNow(); });
 
+// ---------------- projects (LiquidText-style workspaces; format lex-project/1, see PROJECTS.md) ----------------
+S.notesMode = 'pdf';
+const now = () => new Date().toISOString();
+function projDocOf(loc) { return S.project?.documents.find(d => d.locators?.ios === loc); }
+function docEntry(f, rel) {
+  return { id: newId(), path: rel || null, name: f.name, added: now(), locators: { ios: f.id } };
+}
+const saveProject = debounce(async () => {
+  if (!S.project) return;
+  try { await api.projectSave(S.project); } catch (e) { status('Could not save the project: ' + e.message); }
+  syncProjectNote();
+}, 500);
+async function projectsDialog() {
+  const list = await api.projectsList();
+  const r = await modal(`<div style="min-width:min(520px,86vw)"><div class="row" style="justify-content:space-between;margin:0 0 8px"><b>Projects</b><button id="pxClose">Close</button></div>
+    <p class="muted small">A project groups several PDFs with notes of its own, like a LiquidText workspace. Each PDF keeps its own highlights.</p>
+    <div class="blist">${list.map(p => `<a data-id="${p.id}">${esc(p.name)}<small>${p.documents} PDF${p.documents === 1 ? '' : 's'} · ${p.notes} note${p.notes === 1 ? '' : 's'}</small></a>`).join('') || '<p class="muted small">No projects yet.</p>'}</div>
+    <input id="pxName" type="text" placeholder="New project name" style="width:100%;margin:6px 0">
+    <div class="row" style="justify-content:space-between"><button id="pxFiles">New from PDFs…</button><button id="pxFolder">New from a folder…</button></div>
+    ${S.project ? '<div class="row" style="justify-content:flex-end;margin-top:8px"><button id="pxCloseProj">Close current project</button></div>' : ''}</div>`,
+  (el, done) => {
+    el.querySelector('#pxClose').onclick = () => done(null);
+    el.querySelectorAll('.blist a').forEach(a => a.onclick = () => done({ open: a.dataset.id }));
+    el.querySelector('#pxFiles').onclick = () => done({ make: 'files', name: el.querySelector('#pxName').value.trim() });
+    el.querySelector('#pxFolder').onclick = () => done({ make: 'folder', name: el.querySelector('#pxName').value.trim() });
+    el.querySelector('#pxCloseProj')?.addEventListener('click', () => done({ closeProj: true }));
+  });
+  if (!r) return;
+  if (r.closeProj) return closeProject();
+  if (r.open) { const p = await api.projectLoad(r.open); if (p) openProject(p); else alertBox('Could not open this project.'); return; }
+  let files = [], folderName = '', where = null, folders = [];
+  if (r.make === 'folder') {
+    const f = await api.importFolder(); if (!f) return;
+    if (!f.files.length) return alertBox('No PDFs found in ' + f.name + '.');
+    files = f.files; folderName = f.name; folders = ['.'];
+    where = { kind: 'folder', fid: f.fid, rel: api.docKey(r.name || f.name) + '.lexproject.json' };
+  } else {
+    files = await api.pickPdfFiles(); if (!files.length) return;
+  }
+  const p = {
+    format: 'lex-project/1', id: newId(), name: r.name || folderName || files[0].name.replace(/\.pdf$/i, ''), created: now(), updated: now(),
+    folders, documents: files.map(f => docEntry(f, where ? f.rel : null)), notes: [], activeDoc: null,
+  };
+  if (where) p._where = where;
+  await api.projectSave(p);
+  openProject(p);
+}
+function openProject(p, { open = true } = {}) {
+  S.project = p;
+  api.settingsSet({ currentProject: p.id });
+  $('#notesTabs').classList.remove('hidden');
+  renderProjectBar();
+  const want = p.documents.find(d => d.id === p.activeDoc) || p.documents[0];
+  if (open && want?.locators?.ios && want.locators.ios !== S.path) openFile(want.locators.ios);
+  setNotesMode('project');
+}
+function closeProject() {
+  S.project = null; api.settingsSet({ currentProject: null });
+  $('#notesTabs').classList.add('hidden');
+  setNotesMode('pdf'); renderProjectBar();
+}
+function renderProjectBar() {
+  const bar = $('#projectBar'); const p = S.project;
+  bar.classList.toggle('hidden', !p);
+  if (!p) return;
+  const inProj = !!projDocOf(S.path);
+  bar.innerHTML = `<b title="Project">▣ ${esc(p.name)}</b>` + p.documents.map(d => {
+    const ok = !!d.locators?.ios;
+    return `<button class="pchip${d.locators?.ios === S.path ? ' on' : ''}${ok ? '' : ' missing'}" data-id="${d.id}" title="${ok ? esc(d.name) : 'Not on this iPad yet: tap to find it'}">${esc(d.name.replace(/\.pdf$/i, ''))}</button>`;
+  }).join('') + `<button class="pchip add" data-add="1">+ PDFs</button>${S.path && !inProj ? '<button class="pchip add" data-this="1">+ This PDF</button>' : ''}`;
+  bar.querySelectorAll('.pchip').forEach(b => b.onclick = async () => {
+    if (b.dataset.add) { const files = await api.pickPdfFiles(); files.forEach(f => { if (!projDocOf(f.id)) p.documents.push(docEntry(f)); }); saveProject(); renderProjectBar(); if (files[0]) openFile(files[0].id); return; }
+    if (b.dataset.this) { p.documents.push(docEntry({ id: S.path, name: S.info.name })); saveProject(); renderProjectBar(); return; }
+    const d = p.documents.find(x => x.id === b.dataset.id);
+    if (!d.locators?.ios) { const files = await api.pickPdfFiles(); if (files[0]) { d.locators = { ...(d.locators || {}), ios: files[0].id }; saveProject(); openFile(files[0].id); } return; }
+    p.activeDoc = d.id; saveProject(); openFile(d.locators.ios);
+  });
+}
+function setNotesMode(m) {
+  if (m === 'project' && !S.project) m = 'pdf';
+  S.notesMode = m;
+  document.querySelectorAll('#notesTabs button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('#notesPdf').classList.toggle('hidden', m !== 'pdf');
+  $('#projectNotes').classList.toggle('hidden', m !== 'project');
+  if (m === 'project') renderProjectNotes(); else renderNotes();
+}
+async function jumpTo(docId, page) {
+  const d = S.project?.documents.find(x => x.id === docId); const loc = d?.locators?.ios;
+  if (!loc) return status('That PDF is not on this iPad yet.');
+  closeOverlays();
+  if (loc === S.path) { if (page) viewer.currentPageNumber = page; } else openFile(loc, { page });
+}
+async function renderProjectNotes() {
+  const box = $('#projectNotes'); const p = S.project; if (!p) { box.innerHTML = ''; return; }
+  const cur = projDocOf(S.path);
+  const sel = getSelection(); const quote = !sel.isCollapsed && container.contains(sel.anchorNode) ? sel.toString().trim().slice(0, 500) : '';
+  let html = `<div class="pnHead"><button id="pnAdd" class="primary small">+ Project note${cur ? ' (this page)' : ''}</button>
+    <span class="muted small">Notes here belong to “${esc(p.name)}”, not to one PDF.</span></div>`;
+  const notes = [...p.notes].sort((a, b) => (b.modified || '').localeCompare(a.modified || ''));
+  html += notes.map(n => {
+    const l = n.links?.[0]; const d = l && p.documents.find(x => x.id === l.doc);
+    return `<div class="ncard pnote" data-id="${n.id}" style="border-left-color:${n.color || '#90caf9'}">
+      ${l ? `<div class="plink" data-doc="${l.doc}" data-page="${l.page || ''}">${esc(d ? d.name.replace(/\.pdf$/i, '') : 'PDF')}${l.page ? ', p. ' + l.page : ''}${n.quote ? '' : ''}</div>` : ''}
+      ${n.quote ? `<div class="quote">${esc(n.quote)}</div>` : ''}
+      <div class="note${n.text ? '' : ' empty'}">${n.text ? esc(n.text) : 'Write the note…'}</div>
+      <div class="meta"><span class="muted">${esc((n.modified || '').slice(0, 10))}</span><span class="grow"></span><button data-a="del">Delete</button></div></div>`;
+  }).join('') || '<p class="muted small">No project notes yet.</p>';
+  html += `<div class="pgHead">Highlights in this project</div><div id="pnHl" class="muted small">Loading…</div>`;
+  box.innerHTML = html;
+  box.querySelector('#pnAdd').onclick = () => {
+    const n = { id: newId(), text: '', color: S.color, created: now(), modified: now(), links: cur ? [{ doc: cur.id, page: viewer.currentPageNumber, annotation: null }] : [] };
+    if (quote) n.quote = quote;
+    p.notes.push(n); saveProject(); renderProjectNotes().then(() => { const c = box.querySelector(`.pnote[data-id="${n.id}"] .note`); if (c) editProjectNote(c, n); });
+  };
+  box.querySelectorAll('.pnote').forEach(card => {
+    const n = p.notes.find(x => x.id === card.dataset.id);
+    card.onclick = ev => {
+      if (ev.target.closest('[data-a=del]')) { p.notes = p.notes.filter(x => x !== n); saveProject(); renderProjectNotes(); return; }
+      if (ev.target.classList.contains('note')) { editProjectNote(ev.target, n); return; }
+      const l = ev.target.closest('.plink'); if (l) jumpTo(l.dataset.doc, +l.dataset.page || null);
+    };
+  });
+  // highlights of every PDF in the project (each PDF keeps its own; read from their notes files)
+  const parts = [];
+  for (const d of p.documents) {
+    let anns = [];
+    if (d.locators?.ios === S.path) anns = S.annots;
+    else if (d.locators?.ios) { try { anns = (await api.notesRead(d.locators.ios)).data?.annotations || []; } catch {} }
+    const seen = new Set();
+    anns = anns.filter(a => listed(a) && (!a.group || (!seen.has(a.group) && seen.add(a.group)))).sort((a, b) => a.page - b.page);
+    if (anns.length) parts.push(`<div class="pdocHead">${esc(d.name.replace(/\.pdf$/i, ''))} <span class="muted">(${anns.length})</span></div>` + anns.map(a =>
+      `<div class="ncard phl" data-doc="${d.id}" data-page="${a.page}" style="border-left-color:${a.color}"><div class="quote">${esc(a.text || '(highlight)')}</div>${a.note ? `<div class="note">${esc(a.note)}</div>` : ''}<div class="meta"><span class="muted">p. ${a.page}</span></div></div>`).join(''));
+  }
+  const hl = box.querySelector('#pnHl'); if (!hl) return;
+  hl.outerHTML = parts.join('') || '<p class="muted small">No highlights in these PDFs yet.</p>';
+  box.querySelectorAll('.phl').forEach(c => c.onclick = () => jumpTo(c.dataset.doc, +c.dataset.page));
+}
+function editProjectNote(el, n) {
+  const ta = document.createElement('textarea'); ta.value = n.text || ''; ta.rows = 4;
+  el.replaceWith(ta); ta.focus();
+  const commit = () => { const v = ta.value.trim(); if (v !== (n.text || '')) { n.text = v; n.modified = now(); saveProject(); } renderProjectNotes(); };
+  ta.addEventListener('blur', commit);
+}
+function buildProjectNote() {
+  const p = S.project, today = now().slice(0, 10);
+  const link = (d, page) => d?.locators?.ios ? `lexreader://open?file=${encodeURIComponent(d.locators.ios)}&page=${page || 1}` : '';
+  let g = `${p.documents.length} PDFs · ${p.notes.length} project notes · updated ${today}\n\n## Documents\n`;
+  for (const d of p.documents) g += `- ${link(d) ? `[${d.name}](${link(d)})` : d.name}\n`;
+  g += `\n## Project notes\n`;
+  for (const n of p.notes) {
+    const l = n.links?.[0]; const d = l && p.documents.find(x => x.id === l.doc);
+    g += `\n${n.text || '(empty)'}\n`;
+    if (n.quote) g += `> ${n.quote.replace(/\s+/g, ' ')}\n`;
+    if (d) g += `— [${d.name.replace(/\.pdf$/i, '')}, p. ${l.page}](${link(d, l.page)})\n`;
+  }
+  return { header: `---\ntitle: "${p.name.replace(/"/g, "'")}"\ntags: [reading-project]\n---\n# ${p.name}\n\n`, generated: g };
+}
+const syncProjectNote = debounce(async () => {
+  const repo = S.settings.repo; if (!repo?.path || !S.project) return;
+  try { await api.repoSync(null, 'Reading Notes/' + safeName(S.project.name) + '.md', buildProjectNote()); } catch {}
+}, 800);
+
 // ---------------- start ----------------
 function renderRecent() {
   const r = (S.settings.recent || []).slice(0, 10);
@@ -1086,6 +1260,7 @@ renderNotes();
 $('#welcomeBooks').onclick = () => (S.settings.books ? browseBooks('') : setBooksFolder());
 $('#welcomeBooks').textContent = S.settings.books ? 'Books folder: ' + S.settings.books.name : 'Set a books folder…';
 updateRepoButton();
+if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.currentProject); if (p) openProject(p, { open: !init.file }); }
 if (init.file) openFile(init.file, { page: init.page });
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
 window.__lex = { S, viewer, openFile, saveToPdf, createFromSelection, eventBus };

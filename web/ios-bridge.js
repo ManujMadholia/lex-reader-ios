@@ -136,6 +136,29 @@
     } catch {}
   }
 
+  // ---------- projects (shared format: lexreader-project v1, see PROJECTS.md) ----------
+  // Kept in <notes repository>/.lexreader/projects/ when a repository is set, and always also in the app.
+  async function storeRead(rel) {
+    const t = await backupRead(rel); if (t != null) return t;
+    try { return (await L.appRead({ name: rel.replace(/\//g, '_') })).text ?? null; } catch { return null; }
+  }
+  async function storeWrite(rel, text) {
+    await L.appWrite({ name: rel.replace(/\//g, '_'), text });
+    await backupWrite(rel, text);
+  }
+  async function projectIndex() { try { return JSON.parse(await storeRead('projects/index.json') || '[]'); } catch { return []; } }
+  async function walkFolder(fid, rel, depth, out) {
+    if (depth > 4 || out.length >= 300) return;
+    let items = [];
+    try { items = (await L.folderList({ id: fid, rel })).items; } catch { return; }
+    items.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    for (const it of items) {
+      const r = rel ? rel + '/' + it.name : it.name;
+      if (it.dir) await walkFolder(fid, r, depth + 1, out);
+      else if (out.length < 300) { const id = `f:${fid}/${r}`; names.docs[id] = it.name; out.push({ id, name: it.name, rel: r }); }
+    }
+  }
+
   // ---------- incoming files and links ----------
   const openListeners = [];
   async function drainIncoming() {
@@ -260,15 +283,49 @@
     onSaveAndClose() {},
     // iOS additions
     onOpenRequest(cb) { openListeners.push(cb); },
-    displayName,
-    async booksFolderChoose() {
+    docKey: name => backupKey(name),
+    async pickPdfFiles() {
+      const r = await L.pickPdfs();
+      if (r.cancelled) return [];
+      r.files.forEach(f => { names.docs[f.id] = f.name; });
+      return r.files;
+    },
+    async importFolder() {
       const r = await L.pickFolder();
       if (r.cancelled) return null;
       names.folders[r.id] = r.name;
-      settings.books = { id: r.id, name: r.name }; saveSettings();
-      return settings.books;
+      const files = [];
+      await walkFolder(r.id, '', 0, files);
+      return { name: r.name, fid: r.id, files };
     },
-    async booksList(rel) { return (await L.folderList({ id: settings.books.id, rel: rel || '' })).items; },
-    booksDocId(rel) { return `f:${settings.books.id}/${rel}`; },
+    // Projects: lex-project/1, shared with Windows (see PROJECTS.md). Saved beside the PDFs when the project came from a folder
+    // the app can write to, else in <notes repo>/.lexreader/projects/<name>.lexproject.json; always mirrored inside the app.
+    // This app's own list of known project files is projects/index.json (not shared). Unknown fields are kept.
+    projectsList: projectIndex,
+    async projectLoad(id) {
+      const meta = (await projectIndex()).find(x => x.id === id);
+      let t = null;
+      if (meta?.where?.kind === 'folder') { try { t = (await L.folderReadText({ id: meta.where.fid, rel: meta.where.rel })).text ?? null; } catch {} }
+      else if (meta?.where?.kind === 'repo' && repoId()) { try { t = (await L.folderReadText({ id: repoId(), rel: meta.where.rel })).text ?? null; } catch {} }
+      if (!t) { try { t = (await L.appRead({ name: `projects_${id}.json` })).text ?? null; } catch {} }
+      try { const p = JSON.parse(t); p._where = meta?.where; return p; } catch { return null; }
+    },
+    async projectSave(p) {
+      p.updated = new Date().toISOString();
+      const where = p._where || { kind: 'repo', rel: '.lexreader/projects/' + backupKey(p.name) + '.lexproject.json' };
+      const { _where, ...plain } = p;
+      const text = JSON.stringify(plain, null, 1);
+      await L.appWrite({ name: `projects_${p.id}.json`, text });
+      if (where.kind === 'folder') { try { await L.folderWriteText({ id: where.fid, rel: where.rel, text }); } catch {} }
+      else if (repoId()) { try { await L.folderWriteText({ id: repoId(), rel: where.rel, text }); } catch {} }
+      p._where = where;
+      const idx = (await projectIndex()).filter(x => x.id !== p.id);
+      idx.unshift({ id: p.id, name: p.name, updated: p.updated, documents: p.documents.length, notes: p.notes.length, where });
+      await storeWrite('projects/index.json', JSON.stringify(idx, null, 1));
+    },
+    async projectDelete(id) {
+      const idx = (await projectIndex()).filter(x => x.id !== id);
+      await storeWrite('projects/index.json', JSON.stringify(idx, null, 1));
+    },
   };
 })();

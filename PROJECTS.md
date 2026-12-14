@@ -1,0 +1,45 @@
+# Lex Reader shared formats (Windows + iPad) — FINAL, agreed 14 Dec 2026
+
+Both apps read and write these and keep any field they don't know when rewriting a file.
+
+## Per-PDF notes (sidecar) — unchanged file, one new field
+`<file>.pdf.notes.json`: `{ app, format, pdf, pdfSize, updated, annotations[], removed[] }`.
+Annotation fields: `id` (uuid), `page` (1-based), `rects` [[x1,y1,x2,y2]] in PDF user space, `color` "#rrggbb", `text`, `note`, `author`,
+`created`, `modified`, `pdfRef`, `popupRef`, `group`, **`origin`**: `"app"` (made in Lex Reader) | `"pdf"` (found in the PDF, made by another program).
+Old files without `origin`: `imported: true` means `"pdf"`, anything else `"app"`.
+
+Saving into the PDF: the highlight author `/T` is written as `"<author> · Lex Reader"`. Reading a PDF: a highlight whose `/T` ends with
+`Lex Reader` gets origin `"app"`, and the suffix is stripped for display.
+
+Setting `showPdfHighlights` (default `false`): the notes list shows only origin `"app"`; when true it also shows origin `"pdf"`.
+
+## Project file: `<Project name>.lexproject.json`
+```json
+{
+  "format": "lex-project/1",
+  "id": "uuid", "name": "Contract law reading", "created": "ISO", "updated": "ISO",
+  "folders": ["relative/folder"],
+  "documents": [
+    { "id": "uuid", "path": "relative/path/Book.pdf", "name": "Book.pdf", "added": "ISO",
+      "absPath": "optional absolute fallback",
+      "locators": { "windows": "G:\\My Drive\\...\\Book.pdf", "ios": "d:UUID or f:folderId/rel/Book.pdf" } }
+  ],
+  "notes": [
+    { "id": "uuid", "text": "Markdown allowed", "color": "#fff176", "created": "ISO", "modified": "ISO",
+      "links": [ { "doc": "<document id>", "page": 12, "annotation": "<annotation id or null>" } ] }
+  ],
+  "activeDoc": "<document id>",
+  "imports": [ { "device": "windows", "folder": "G:\\..." } ]
+}
+```
+- `path` is relative to the .lexproject.json file, forward slashes. Each app writes its own `locators` entry and keeps the others.
+- Save location: the imported folder if the app can write there; otherwise `<notes repo>/.lexreader/projects/<Project name>.lexproject.json`
+  (Windows without a repo: `%APPDATA%\Lex Reader\.lexreader\projects\`, moved once a repo is chosen). The iPad also mirrors it inside the app.
+- A document that doesn't resolve is matched by file name inside the project's folder tree, otherwise shown as "not found — relink".
+- No shared index file: each app keeps its own list of known project files.
+- Project notes live only in the project file; highlights stay in each PDF's sidecar (a PDF in two projects shares its highlights).
+
+## Markdown for the PKMS
+- Per book: `Reading Notes/<book>.md` (unchanged).
+- Per project: `Reading Notes/<Project name>.md` — project notes, then each document's highlights grouped by document, between the
+  usual `lex-reader:start` / `lex-reader:end` markers.

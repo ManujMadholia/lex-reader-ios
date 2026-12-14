@@ -32,3 +32,22 @@ input[type=text], input[type=search], select, textarea { font-size: 16px; } /* 1
 }
 #notesWhere { padding: 6px 10px 8px; line-height: 1.4; border-bottom: 1px solid var(--line); }
 #notesWhere b { color: var(--fg); font-weight: 600; }
+#projectBar { display: flex; gap: 6px; align-items: center; padding: 6px 8px; background: #23262b; border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0; }
+#projectBar > * { flex-shrink: 0; }
+#projectBar b { margin-right: 6px; color: var(--accent); }
+.pchip { border-radius: 16px; padding: 4px 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pchip.on { background: #4a5a78; border-color: #6a7fa8; }
+.pchip.missing { opacity: .55; font-style: italic; }
+.pchip.add { background: transparent; border-style: dashed; }
+.segs { display: flex; gap: 0; padding: 8px 10px 0; }
+.segs button { flex: 1; border-radius: 0; }
+.segs button:first-child { border-radius: 6px 0 0 6px; } .segs button:last-child { border-radius: 0 6px 6px 0; }
+.segs button.on { background: #4a5a78; border-color: #6a7fa8; }
+.nfRow { display: flex; flex-direction: column; gap: 4px; padding: 0 10px 6px; }
+.nfRow #notesFilter { width: 100%; }
+#projectNotes { overflow: auto; padding: 8px 10px; flex: 1; }
+.pnHead { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.plink { color: var(--accent); font-size: 13px; margin-bottom: 4px; cursor: pointer; }
+.pdocHead { font-weight: 600; margin: 12px 0 4px; }
+#notesPdf { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+#notesPdf #notesList { flex: 1; overflow: auto; }
