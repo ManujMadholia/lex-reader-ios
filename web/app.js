@@ -316,21 +316,53 @@ function selectionToPageRects(sel) {
   }
   return [...byPage.entries()].map(([page, rs]) => ({ page, rects: mergeRects(rs) }));
 }
+// rs arrive in reading order (PDF user space, y up). Scanned books with an OCR layer have
+// one box per word, boxes taller than the line spacing and lines that drift on skewed scans,
+// so: split into lines by reading order, trim boxes where two lines overlap, and join words
+// only along the same line.
 function mergeRects(rs) {
-  rs = rs.map(r => r.slice()).sort((a, b) => b[3] - a[3] || a[0] - b[0]);
-  const out = [];
+  rs = rs.map(r => r.slice());
+  const lines = []; let cur = null, prev = null;
   for (const r of rs) {
-    const h = r[3] - r[1];
-    const m = out.find(o => {
-      const oh = o[3] - o[1];
-      const vOverlap = Math.min(o[3], r[3]) - Math.max(o[1], r[1]);
-      return vOverlap > 0.6 * Math.min(h, oh) && r[0] <= o[2] + h * 1.2 && r[2] >= o[0] - h * 1.2;
-    });
-    if (m) { m[0] = Math.min(m[0], r[0]); m[1] = Math.min(m[1], r[1]); m[2] = Math.max(m[2], r[2]); m[3] = Math.max(m[3], r[3]); }
-    else out.push(r);
+    const h = r[3] - r[1], cy = (r[1] + r[3]) / 2;
+    const newLine = !prev || r[0] < prev[0] - h * 0.5 || Math.abs(cy - (prev[1] + prev[3]) / 2) > Math.max(h, prev[3] - prev[1]) * 0.8;
+    if (newLine) lines.push(cur = []);
+    cur.push(r); prev = r;
   }
-  // drop rects contained in others
-  return out.filter((r, i) => !out.some((o, j) => j !== i && o[0] <= r[0] + .1 && o[1] <= r[1] + .1 && o[2] >= r[2] - .1 && o[3] >= r[3] - .1 && (o !== r)))
+  // trim vertical overlap between boxes of different lines that sit over each other
+  const all = lines.flatMap((l, i) => l.map(r => ({ r, i, cy: (r[1] + r[3]) / 2 })));
+  const cuts = all.map(o => o.r.slice());
+  for (let a = 0; a < all.length; a++) for (let b = 0; b < all.length; b++) {
+    const A = all[a], B = all[b];
+    if (A.i === B.i || A.cy <= B.cy) continue; // A is above B
+    if (Math.min(A.r[2], B.r[2]) - Math.max(A.r[0], B.r[0]) <= 0) continue;
+    if (A.r[1] >= B.r[3]) continue;
+    const mid = (A.cy + B.cy) / 2;
+    cuts[a][1] = Math.max(cuts[a][1], mid);
+    cuts[b][3] = Math.min(cuts[b][3], mid);
+  }
+  if (lines.length > 2) { // edge lines have no neighbour to trim against: cap them at the typical trimmed height
+    const hs = cuts.map(r => r[3] - r[1]).sort((x, y) => x - y), med = hs[hs.length >> 1];
+    for (const r of cuts) if (r[3] - r[1] > med * 1.05) { const c = (r[1] + r[3]) / 2; r[1] = c - med / 2; r[3] = c + med / 2; }
+  }
+  const out = []; let k = 0;
+  for (const l of lines) {
+    let run = null;
+    for (let j = 0; j < l.length; j++, k++) {
+      const r = cuts[k], h = r[3] - r[1];
+      if (run) {
+        const rh = run[3] - run[1];
+        const vOverlap = Math.min(run[3], r[3]) - Math.max(run[1], r[1]);
+        const sameBand = vOverlap > 0.75 * Math.min(h, rh) && Math.abs((run[1] + run[3]) / 2 - (r[1] + r[3]) / 2) < 0.2 * Math.min(h, rh);
+        const uh = Math.max(run[3], r[3]) - Math.min(run[1], r[1]);
+        if (sameBand && uh <= 1.15 * Math.max(h, rh) && r[0] <= run[2] + h * 1.2) { run[0] = Math.min(run[0], r[0]); run[1] = Math.min(run[1], r[1]); run[2] = Math.max(run[2], r[2]); run[3] = Math.max(run[3], r[3]); continue; }
+        out.push(run);
+      }
+      run = r.slice();
+    }
+    if (run) out.push(run);
+  }
+  return out.filter((r, i) => !out.some((o, j) => j !== i && o[0] <= r[0] + .1 && o[1] <= r[1] + .1 && o[2] >= r[2] - .1 && o[3] >= r[3] - .1 && !(j > i && o[0] === r[0] && o[1] === r[1] && o[2] === r[2] && o[3] === r[3])))
     .map(r => r.map(v => Math.round(v * 100) / 100));
 }
 function quadsToRects(q) {
@@ -1331,4 +1363,4 @@ updateRepoButton();
 if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.currentProject); if (p) openProject(p, { open: !init.file }); }
 if (init.file) openFile(init.file, { page: init.page });
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
-window.__lex = { S, viewer, openFile, saveToPdf, createFromSelection, eventBus };
+window.__lex = { S, viewer, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects };
