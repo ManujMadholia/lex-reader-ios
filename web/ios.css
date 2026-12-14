@@ -20,7 +20,7 @@ input[type=text], input[type=search], select, textarea { font-size: 16px; } /* 1
 .ritem { padding: 10px 6px; }
 #welcome { padding-left: 16px; padding-right: 16px; }
 @media (max-width: 1099px) {
-  #sidebar, #notesPanel { position: absolute; top: calc(env(safe-area-inset-top) + 50px); bottom: 0; z-index: 30; box-shadow: 0 0 24px rgba(0,0,0,.5); }
+  #sidebar, #notesPanel { position: absolute; top: 0; bottom: 0; z-index: 30; box-shadow: 0 0 24px rgba(0,0,0,.5); }
   #sidebar { left: 0; width: min(340px, 88vw); }
   #notesPanel { right: 0; width: min(380px, 92vw); }
   #main { position: relative; }
@@ -30,3 +30,5 @@ input[type=text], input[type=search], select, textarea { font-size: 16px; } /* 1
   #findCount, #btnRotate, #zoomSelect, #btnZoomOut, #btnZoomIn, #toolbar .sep { display: none; }
   #pop { max-width: 96vw; }
 }
+#notesWhere { padding: 6px 10px 8px; line-height: 1.4; border-bottom: 1px solid var(--line); }
+#notesWhere b { color: var(--fg); font-weight: 600; }

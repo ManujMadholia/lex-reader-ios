@@ -216,7 +216,7 @@ function buildThumbs() {
     const d = document.createElement('div');
     d.className = 'thumb'; d.dataset.page = i;
     d.innerHTML = `<div class="tbox" style="height:170px"></div><div>${i}</div>`;
-    d.onclick = () => { viewer.currentPageNumber = i; };
+    d.onclick = () => { viewer.currentPageNumber = i; closeOverlays(); };
     frag.appendChild(d);
   }
   box.appendChild(frag);
@@ -255,7 +255,7 @@ async function buildOutline() {
       const row = document.createElement('div');
       const tw = document.createElement('span'); tw.className = 'tw';
       const a = document.createElement('a'); a.textContent = it.title || '(untitled)';
-      a.onclick = () => { if (it.dest) linkService.goToDestination(it.dest); else if (it.url) window.open(it.url); };
+      a.onclick = () => { if (it.dest) { linkService.goToDestination(it.dest); closeOverlays(); } else if (it.url) window.open(it.url); };
       row.append(tw, a); li.appendChild(row);
       if (it.items?.length) {
         const sub = mk(it.items, depth + 1);
@@ -737,7 +737,7 @@ function renderNotes() {
     return !f || (a.text || '').toLowerCase().includes(f) || (a.note || '').toLowerCase().includes(f);
   }).sort((a, b) => a.page - b.page || (b.rects[0]?.[3] ?? 0) - (a.rects[0]?.[3] ?? 0));
   $('#notesCount').textContent = S.annots.length ? `(${items.length})` : '';
-  if (!items.length) { list.innerHTML = `<p class="muted small">${S.doc ? (f ? 'No matches.' : 'Select text and press H to highlight, or N to add a note.') : ''}</p>`; return; }
+  if (!items.length) { list.innerHTML = `<p class="muted small">${S.doc ? (f ? 'No matches.' : (window.LEX_IOS ? 'Press and hold a word, then tap a colour to highlight or Note to add a note.' : 'Select text and press H to highlight, or N to add a note.')) : ''}</p>`; renderNotesWhere(); return; }
   const cur = viewer.currentPageNumber;
   let html = '', lastPage = 0;
   for (const a of items) {
@@ -750,6 +750,7 @@ function renderNotes() {
       <button data-a="define">Define</button><button data-a="del">Delete</button></div></div>`;
   }
   list.innerHTML = html;
+  renderNotesWhere();
   list.querySelectorAll('.ncard').forEach(card => {
     const a = S.annots.find(x => x.id === card.dataset.id);
     card.onclick = ev => {
@@ -757,9 +758,19 @@ function renderNotes() {
       if (btn?.dataset.a === 'del') { deleteAnnot(a); return; }
       if (btn?.dataset.a === 'define') { panelDefine(cleanTerm(a.text || '')); return; }
       if (ev.target.classList.contains('note')) { editNoteInCard(card, a); return; }
+      closeOverlays();
       goToAnnot(a);
     };
   });
+}
+function renderNotesWhere() {
+  const el = $('#notesWhere'); if (!el) return;
+  if (!S.doc) { el.innerHTML = ''; return; }
+  const r = S.settings.repo;
+  el.innerHTML = `Highlights are saved as you make them in <b>${esc(S.sidecarFile || 'the notes file')}</b>. ` +
+    (r?.path ? `Markdown note: <b>${esc(r.name)} / ${esc(repoRel())}</b>. ` : `<a href="#" id="nwRepo">Choose a notes folder</a> to also get a Markdown note per book. `) +
+    'Save writes them into the PDF too.';
+  $('#nwRepo')?.addEventListener('click', ev => { ev.preventDefault(); repoSetup(false); });
 }
 function editNoteInCard(card, a) {
   const n = card.querySelector('.note');
@@ -894,14 +905,17 @@ async function exportMarkdown() {
 }
 
 // ---------------- sidebar / panels ----------------
-function showSidebar(on) { $('#sidebar').classList.toggle('hidden', !on); S.settings.sidebar = on; api.settingsSet({ sidebar: on }); }
+// On narrower screens (iPad portrait, phones) the side panels float over the page: only one at a time, and they close after a jump.
+const overlayMode = () => innerWidth < 1100;
+function closeOverlays() { if (!overlayMode()) return; $('#sidebar').classList.add('hidden'); $('#notesPanel').classList.add('hidden'); $('#btnNotes').classList.remove('on'); }
+function showSidebar(on) { if (on && overlayMode()) { $('#notesPanel').classList.add('hidden'); $('#btnNotes').classList.remove('on'); } $('#sidebar').classList.toggle('hidden', !on); S.settings.sidebar = on; api.settingsSet({ sidebar: on }); }
 function selectTab(t) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   ['thumbs', 'outline', 'dict'].forEach(x => $('#tab-' + x).classList.toggle('hidden', x !== t));
   if (t === 'dict') setTimeout(() => $('#dictInput').focus(), 0);
   if (t === 'thumbs') markCurrentThumb(viewer.currentPageNumber);
 }
-function showNotes(on) { $('#notesPanel').classList.toggle('hidden', !on); $('#btnNotes').classList.toggle('on', on); api.settingsSet({ notesPanel: on }); }
+function showNotes(on) { if (on && overlayMode()) $('#sidebar').classList.add('hidden'); if (on) renderNotes(); $('#notesPanel').classList.toggle('hidden', !on); $('#btnNotes').classList.toggle('on', on); api.settingsSet({ notesPanel: on }); }
 function renderColorPick() {
   $('#colorPick').innerHTML = swatches(S.color);
   $('#colorPick').querySelectorAll('.swatch').forEach(s => s.onclick = () => {
@@ -960,7 +974,7 @@ container.addEventListener('mouseup', e => {
     const moved = downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4;
     if (moved) return;
     const a = hitTest(e);
-    if (a) showAnnotPop(a); else if (popState) hidePop();
+    if (a) showAnnotPop(a); else { if (popState) hidePop(); closeOverlays(); }
   }, 10);
 });
 // touch: a long-press selection fires no mouseup, so show the popup once the selection stops changing
