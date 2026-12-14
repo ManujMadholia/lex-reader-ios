@@ -1,0 +1,15 @@
+# Temporary: checks which GitHub-hosted runners this repository can get.
+name: Runner probe
+on:
+  push:
+    paths: ['.github/workflows/probe.yml']
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - run: uname -a; ls -d /Applications/Xcode*.app 2>/dev/null || true
