@@ -135,6 +135,7 @@ async function openFile(path, { keepView = false, page = null } = {}) {
   if (old) setTimeout(() => { try { (old.destroy ? old.destroy() : old.loadingTask?.destroy()); } catch {} }, 1000);
   status(`${info.name} — ${doc.numPages} pages`);
   renderProjectBar();
+  $('#btnAddProj').classList.toggle('hidden', !!projDocOf(S.path));
   if (S.project && S.notesMode === 'project') renderProjectNotes();
   container.focus();
 }
@@ -958,6 +959,7 @@ api.onGotoPage(n => { if (S.doc && n >= 1 && n <= S.doc.numPages) viewer.current
 $('#notesFilter').oninput = debounce(renderNotes, 150);
 $('#showPdfHl').onchange = e => { S.settings.showPdfHighlights = e.target.checked; api.settingsSet({ showPdfHighlights: e.target.checked }); renderNotes(); syncRepo(); };
 $('#btnProjects').onclick = () => projectsDialog();
+$('#btnAddProj').onclick = () => addToProjectDialog();
 document.querySelectorAll('#notesTabs button').forEach(b => b.onclick = () => setNotesMode(b.dataset.m));
 $('#dictInput').oninput = dictSearch;
 $('#dictFull').onchange = dictSearch;
@@ -1093,19 +1095,36 @@ async function projectsDialog() {
   const list = await api.projectsList();
   const r = await modal(`<div style="min-width:min(520px,86vw)"><div class="row" style="justify-content:space-between;margin:0 0 8px"><b>Projects</b><button id="pxClose">Close</button></div>
     <p class="muted small">A project groups several PDFs with notes of its own, like a LiquidText workspace. Each PDF keeps its own highlights.</p>
-    <div class="blist">${list.map(p => `<a data-id="${p.id}">${esc(p.name)}<small>${p.documents} PDF${p.documents === 1 ? '' : 's'} · ${p.notes} note${p.notes === 1 ? '' : 's'}</small></a>`).join('') || '<p class="muted small">No projects yet.</p>'}</div>
+    <div class="blist">${list.map(p => `<div class="prow"><a data-id="${p.id}">${esc(p.name)}<small>${p.documents} PDF${p.documents === 1 ? '' : 's'} · ${p.notes} note${p.notes === 1 ? '' : 's'}</small></a>
+      <button data-addto="${p.id}" title="Add PDFs or a folder to this project">+ Add</button></div>`).join('') || '<p class="muted small">No projects yet.</p>'}</div>
+    ${S.path ? `<div class="row" style="margin:4px 0"><button id="pxAddThis">Add “${esc(S.info.name)}” to a project…</button></div>` : ''}
     <input id="pxName" type="text" placeholder="New project name" style="width:100%;margin:6px 0">
     <div class="row" style="justify-content:space-between"><button id="pxFiles">New from PDFs…</button><button id="pxFolder">New from a folder…</button></div>
     ${S.project ? '<div class="row" style="justify-content:flex-end;margin-top:8px"><button id="pxCloseProj">Close current project</button></div>' : ''}</div>`,
   (el, done) => {
     el.querySelector('#pxClose').onclick = () => done(null);
     el.querySelectorAll('.blist a').forEach(a => a.onclick = () => done({ open: a.dataset.id }));
+    el.querySelectorAll('[data-addto]').forEach(b => b.onclick = () => done({ addto: b.dataset.addto }));
+    el.querySelector('#pxAddThis')?.addEventListener('click', () => done({ addThis: true }));
     el.querySelector('#pxFiles').onclick = () => done({ make: 'files', name: el.querySelector('#pxName').value.trim() });
     el.querySelector('#pxFolder').onclick = () => done({ make: 'folder', name: el.querySelector('#pxName').value.trim() });
     el.querySelector('#pxCloseProj')?.addEventListener('click', () => done({ closeProj: true }));
   });
   if (!r) return;
   if (r.closeProj) return closeProject();
+  if (r.addThis) return addToProjectDialog();
+  if (r.addto) {
+    const p = S.project?.id === r.addto ? S.project : await api.projectLoad(r.addto); if (!p) return;
+    const how = await modal(`<b>Add to ${esc(p.name)}</b><div class="row" style="margin-top:10px">${S.path && !p.documents.some(d => d.locators?.ios === S.path) ? '<button id="mThis">This PDF</button>' : ''}<button id="mFiles">PDFs…</button><button id="mFolder">A folder…</button><button id="mNo">Cancel</button></div>`,
+      (el, done) => { el.querySelector('#mThis')?.addEventListener('click', () => done('this')); el.querySelector('#mFiles').onclick = () => done('files'); el.querySelector('#mFolder').onclick = () => done('folder'); el.querySelector('#mNo').onclick = () => done(null); });
+    if (!how) return;
+    if (how === 'this') addDocs(p, [{ id: S.path, name: S.info.name }]);
+    if (how === 'files') addDocs(p, await api.pickPdfFiles());
+    if (how === 'folder') { const f = await api.importFolder(); if (f) addDocs(p, f.files); }
+    await api.projectSave(p);
+    if (S.project?.id === p.id) { renderProjectBar(); saveProject(); } else openProject(p, { open: !S.path });
+    return;
+  }
   if (r.open) { const p = await api.projectLoad(r.open); if (p) openProject(p); else alertBox('Could not open this project.'); return; }
   let files = [], folderName = '', where = null, folders = [];
   if (r.make === 'folder') {
@@ -1146,14 +1165,62 @@ function renderProjectBar() {
   bar.innerHTML = `<b title="Project">▣ ${esc(p.name)}</b>` + p.documents.map(d => {
     const ok = !!d.locators?.ios;
     return `<button class="pchip${d.locators?.ios === S.path ? ' on' : ''}${ok ? '' : ' missing'}" data-id="${d.id}" title="${ok ? esc(d.name) : 'Not on this iPad yet: tap to find it'}">${esc(d.name.replace(/\.pdf$/i, ''))}</button>`;
-  }).join('') + `<button class="pchip add" data-add="1">+ PDFs</button>${S.path && !inProj ? '<button class="pchip add" data-this="1">+ This PDF</button>' : ''}`;
+  }).join('') + `<button class="pchip add" data-add="1">Add PDFs…</button><button class="pchip add" data-folder="1">Add folder…</button>${S.path && !inProj ? '<button class="pchip add" data-this="1">Add this PDF</button>' : ''}`;
   bar.querySelectorAll('.pchip').forEach(b => b.onclick = async () => {
     if (b.dataset.add) { const files = await api.pickPdfFiles(); files.forEach(f => { if (!projDocOf(f.id)) p.documents.push(docEntry(f)); }); saveProject(); renderProjectBar(); if (files[0]) openFile(files[0].id); return; }
+    if (b.dataset.folder) { await addFolderTo(p); return; }
     if (b.dataset.this) { p.documents.push(docEntry({ id: S.path, name: S.info.name })); saveProject(); renderProjectBar(); return; }
     const d = p.documents.find(x => x.id === b.dataset.id);
     if (!d.locators?.ios) { const files = await api.pickPdfFiles(); if (files[0]) { d.locators = { ...(d.locators || {}), ios: files[0].id }; saveProject(); openFile(files[0].id); } return; }
     p.activeDoc = d.id; saveProject(); openFile(d.locators.ios);
   });
+}
+function addDocs(p, files) {
+  let added = 0;
+  // same PDF = same id on this iPad, else same file name (the shared key); a known name without an iPad locator gets linked
+  for (const f of files) {
+    const d = p.documents.find(d => d.locators?.ios === f.id) || p.documents.find(d => api.docKey(d.name) === api.docKey(f.name));
+    if (!d) { p.documents.push(docEntry(f)); added++; }
+    else if (!d.locators?.ios) d.locators = { ...(d.locators || {}), ios: f.id };
+  }
+  return added;
+}
+async function addFolderTo(p) {
+  const f = await api.importFolder(); if (!f) return;
+  const n = addDocs(p, f.files);
+  await api.projectSave(p); if (S.project?.id === p.id) { saveProject(); renderProjectBar(); }
+  status(`Added ${n} PDF${n === 1 ? '' : 's'} from ${f.name} to ${p.name}`);
+}
+// "Add to project": put the open PDF (or other PDFs / a folder) into any project, new or existing
+async function addToProjectDialog() {
+  const list = await api.projectsList();
+  const cur = S.info?.name;
+  const r = await modal(`<div style="min-width:min(520px,86vw)"><div class="row" style="justify-content:space-between;margin:0 0 8px"><b>Add to a project</b><button id="apClose">Close</button></div>
+    ${cur ? `<p class="small">Adding <b>${esc(cur)}</b>. Pick a project:</p>` : '<p class="small">Pick a project, then choose PDFs or a folder.</p>'}
+    <div class="blist">${list.map(p => `<a data-id="${p.id}">${esc(p.name)}<small>${p.documents} PDF${p.documents === 1 ? '' : 's'}</small></a>`).join('') || '<p class="muted small">No projects yet.</p>'}</div>
+    <input id="apName" type="text" placeholder="…or a new project name" style="width:100%;margin:6px 0">
+    <div class="row" style="justify-content:space-between"><label class="small"><input id="apMore" type="checkbox" ${cur ? '' : 'checked disabled'}> also choose more PDFs or a folder</label><button id="apNew" class="primary">Create</button></div></div>`,
+  (el, done) => {
+    const more = () => el.querySelector('#apMore').checked;
+    el.querySelector('#apClose').onclick = () => done(null);
+    el.querySelectorAll('.blist a').forEach(a => a.onclick = () => done({ id: a.dataset.id, more: more() }));
+    el.querySelector('#apNew').onclick = () => done({ name: el.querySelector('#apName').value.trim() || (cur || 'New project').replace(/\.pdf$/i, ''), more: more() });
+  });
+  if (!r) return;
+  let p = r.id ? (S.project?.id === r.id ? S.project : await api.projectLoad(r.id))
+    : { format: 'lex-project/1', id: newId(), name: r.name, created: now(), updated: now(), folders: [], documents: [], notes: [], activeDoc: null };
+  if (!p) return alertBox('Could not open this project.');
+  if (S.path && cur) addDocs(p, [{ id: S.path, name: cur }]);
+  if (r.more) {
+    const how = await modal(`<b>Add more to ${esc(p.name)}</b><div class="row" style="margin-top:10px"><button id="mFiles">PDFs…</button><button id="mFolder">A folder…</button><button id="mNo">Done</button></div>`,
+      (el, done) => { el.querySelector('#mFiles').onclick = () => done('files'); el.querySelector('#mFolder').onclick = () => done('folder'); el.querySelector('#mNo').onclick = () => done(null); });
+    if (how === 'files') addDocs(p, await api.pickPdfFiles());
+    if (how === 'folder') { const f = await api.importFolder(); if (f) addDocs(p, f.files); }
+  }
+  await api.projectSave(p);
+  if (S.project?.id === p.id) { S.project = p; renderProjectBar(); saveProject(); }
+  else openProject(p, { open: !S.path });
+  status(`Project “${p.name}”: ${p.documents.length} PDFs`);
 }
 function setNotesMode(m) {
   if (m === 'project' && !S.project) m = 'pdf';

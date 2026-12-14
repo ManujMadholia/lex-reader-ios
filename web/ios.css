@@ -51,3 +51,5 @@ input[type=text], input[type=search], select, textarea { font-size: 16px; } /* 1
 .pdocHead { font-weight: 600; margin: 12px 0 4px; }
 #notesPdf { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 #notesPdf #notesList { flex: 1; overflow: auto; }
+.prow { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.prow a { flex: 1; border-bottom: none !important; }
