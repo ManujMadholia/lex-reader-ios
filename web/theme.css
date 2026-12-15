@@ -120,6 +120,11 @@ body.night #viewerContainer { background: var(--page-bg); }
 #wsEdges .wedge.temp { stroke: var(--accent); stroke-dasharray: 6 5; }
 #wsEdges .whit { stroke: transparent; stroke-width: 22; pointer-events: stroke; cursor: pointer; }
 #wsCards { position: absolute; left: 0; top: 0; }
+#wsGroups { position: absolute; left: 0; top: 0; }
+.wgroup { position: absolute; border-radius: 16px; background: color-mix(in srgb, var(--accent) 6%, transparent); border: 1.5px dashed color-mix(in srgb, var(--accent) 35%, transparent); }
+.wgroup.sel { border-style: solid; border-color: var(--accent); }
+.wghead { height: 30px; line-height: 30px; padding: 0 14px; font-weight: 600; font-size: 13px; color: var(--accent); cursor: grab; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wgname { height: 26px; margin-top: 2px; font-size: 13px; width: 100%; user-select: text; -webkit-user-select: text; }
 .wcard { position: absolute; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 11px;
   box-shadow: 0 1px 3px rgba(40, 35, 20, .1), 0 4px 14px rgba(40, 35, 20, .06); cursor: default; }
 .wcard::before { content: ""; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 4px; border-radius: 0 3px 3px 0; background: var(--c); }

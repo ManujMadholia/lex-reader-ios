@@ -4,17 +4,19 @@
 // Shared by the Windows and iPad apps: everything platform-specific comes in through ctx.
 
 const CARD_W = 260;
+const GPAD = 18, GHEAD = 30; // group frame padding and title height
 const ZMIN = 0.2, ZMAX = 2.5;
 
 export function setupWorkspace(ctx) {
   const { S, $, esc, newId, now, status, COLORS } = ctx;
   const canvas = $('#wsCanvas'), plane = $('#wsPlane'), cardsEl = $('#wsCards'), edgesEl = $('#wsEdges'), bar = $('#wsCardBar');
   if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('ws-touch');
-  const W = { on: false, view: { x: 60, y: 40, z: 1 }, sel: null, selEdge: null, editing: null };
+  const W = { on: false, view: { x: 60, y: 40, z: 1 }, sel: null, selEdge: null, selGroup: null, editing: null };
+  const groupsEl = $('#wsGroups');
 
   // ---------- model ----------
   const proj = () => S.project;
-  const wsData = () => { const p = proj(); if (!p) return null; p.workspace ||= {}; p.workspace.edges ||= []; return p.workspace; };
+  const wsData = () => { const p = proj(); if (!p) return null; p.workspace ||= {}; p.workspace.edges ||= []; p.workspace.groups ||= []; return p.workspace; };
   const cardNotes = () => (proj()?.notes || []).filter(n => n.card);
   const noteById = id => proj()?.notes.find(n => n.id === id);
   const quoteOf = n => n.links?.find(l => l.quote)?.quote || n.quote || '';
@@ -105,7 +107,46 @@ export function setupWorkspace(ctx) {
     const k = Math.max(40, Math.hypot(q.x - p.x, q.y - p.y) / 3);
     return `M${p.x},${p.y} C${p.x + p.hx * k},${p.y + p.hy * k} ${q.x + q.hx * k},${q.y + q.hy * k} ${q.x},${q.y}`;
   }
+  // ---------- groups: a frame around cards dropped onto each other (card.g = group id) ----------
+  const members = gid => cardNotes().filter(n => n.card.g === gid);
+  function groupBox(gid, except) {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const n of members(gid)) { if (n.id === except) continue; const b = boxOf(n.id); if (!b) continue; x1 = Math.min(x1, b.x); y1 = Math.min(y1, b.y); x2 = Math.max(x2, b.x + b.w); y2 = Math.max(y2, b.y + b.h); }
+    return x1 === Infinity ? null : { x: x1 - GPAD, y: y1 - GPAD - GHEAD, w: x2 - x1 + GPAD * 2, h: y2 - y1 + GPAD * 2 + GHEAD };
+  }
+  function drawGroups() {
+    const ws = wsData(); if (!ws) { groupsEl.innerHTML = ''; return; }
+    groupsEl.innerHTML = ws.groups.map(gr => { const b = groupBox(gr.id, W.dragging); return b ? `<div class="wgroup${W.selGroup === gr.id ? ' sel' : ''}" data-group="${gr.id}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px"><div class="wghead">${esc(gr.title || 'Group')}</div></div>` : ''; }).join('');
+  }
+  function tidyGroups() {
+    // a group needs two cards; a lone card leaves it
+    const ws = wsData(); if (!ws) return;
+    ws.groups = ws.groups.filter(gr => { const m = members(gr.id); if (m.length < 2) { m.forEach(n => delete n.card.g); return false; } return true; });
+  }
+  function dropInto(n, ev) {
+    // after a card is moved: drop on a card or frame = join that group; dragged out of its frame = leave it
+    const ws = wsData();
+    const under = document.elementsFromPoint(ev.clientX, ev.clientY);
+    const other = under.map(el => el.closest?.('.wcard')).find(el => el && el.dataset.id !== n.id);
+    const frame = under.map(el => el.closest?.('.wgroup')).find(Boolean);
+    if (other) {
+      const t = noteById(other.dataset.id);
+      if (!t.card.g) { const gr = { id: newId(), title: 'Group', created: now() }; ws.groups.push(gr); t.card.g = gr.id; }
+      n.card.g = t.card.g;
+      // tuck the card in under the one it was dropped on
+      const tb = boxOf(t.id); n.card.x = t.card.x; n.card.y = Math.round(t.card.y + (tb ? tb.h : 100) + 14);
+      return true;
+    }
+    if (frame) { n.card.g = frame.dataset.group; return true; }
+    if (n.card.g) {
+      const b = groupBox(n.card.g, n.id), c = boxOf(n.id);
+      if (b && c && !(c.x + c.w / 2 > b.x && c.x + c.w / 2 < b.x + b.w && c.y + c.h / 2 > b.y && c.y + c.h / 2 < b.y + b.h)) delete n.card.g;
+    }
+    return false;
+  }
+
   function drawEdges(temp) {
+    drawGroups();
     const ws = wsData(); if (!ws) { edgesEl.innerHTML = ''; return; }
     let html = '';
     for (const e of ws.edges) {
@@ -128,6 +169,13 @@ export function setupWorkspace(ctx) {
       bar.style.left = (m.x * W.view.z + W.view.x - bar.offsetWidth / 2) + 'px'; bar.style.top = (m.y * W.view.z + W.view.y - 46) + 'px';
       return;
     }
+    if (W.selGroup) {
+      const b = groupBox(W.selGroup); if (!b) return bar.classList.add('hidden');
+      bar.innerHTML = '<button data-b="rename">Rename</button><button data-b="ungroup">Ungroup</button>';
+      bar.classList.remove('hidden');
+      bar.style.left = Math.max(6, Math.min(b.x * W.view.z + W.view.x, canvas.clientWidth - bar.offsetWidth - 6)) + 'px'; bar.style.top = Math.max(6, b.y * W.view.z + W.view.y - 50) + 'px';
+      return;
+    }
     const n = W.sel && noteById(W.sel); const el = n && cardEl(n.id);
     if (!el || W.editing) return bar.classList.add('hidden');
     const l = n.links?.[0];
@@ -140,6 +188,12 @@ export function setupWorkspace(ctx) {
   bar.addEventListener('pointerdown', e => e.stopPropagation());
   bar.addEventListener('click', e => {
     if (W.selEdge && e.target.dataset.b === 'unlink') { const ws = wsData(); ws.edges = ws.edges.filter(x => x.id !== W.selEdge); W.selEdge = null; changed(); render(); return; }
+    if (W.selGroup) {
+      const ws = wsData(), gr = ws.groups.find(x => x.id === W.selGroup); if (!gr) return;
+      if (e.target.dataset.b === 'ungroup') { members(gr.id).forEach(n => delete n.card.g); ws.groups = ws.groups.filter(x => x !== gr); W.selGroup = null; changed(); render(); }
+      if (e.target.dataset.b === 'rename') renameGroup(gr);
+      return;
+    }
     const n = noteById(W.sel); if (!n) return;
     const sw = e.target.closest('.swatch');
     if (sw) { n.color = sw.dataset.color; n.modified = now(); changed(); render(); return; }
@@ -149,11 +203,20 @@ export function setupWorkspace(ctx) {
     if (b === 'del') {
       proj().notes = proj().notes.filter(x => x !== n);
       const ws = wsData(); ws.edges = ws.edges.filter(x => x.from !== n.id && x.to !== n.id);
-      W.sel = null; changed(); render(); ctx.notesChanged?.();
+      W.sel = null; tidyGroups(); changed(); render(); ctx.notesChanged?.();
     }
   });
 
-  function select(id) { W.sel = id; W.selEdge = null; cardsEl.querySelectorAll('.wcard').forEach(c => c.classList.toggle('sel', c.dataset.id === id)); drawEdges(); placeCardBar(); }
+  function renameGroup(gr) {
+    const head = groupsEl.querySelector(`[data-group="${gr.id}"] .wghead`); if (!head) return;
+    const inp = document.createElement('input'); inp.type = 'text'; inp.value = gr.title || ''; inp.className = 'wgname';
+    head.replaceChildren(inp); bar.classList.add('hidden'); W.editing = gr.id; inp.focus(); inp.select();
+    const done = () => { W.editing = null; const v = inp.value.trim(); if (v && v !== gr.title) { gr.title = v; changed(); } render(); };
+    inp.addEventListener('blur', done);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') inp.blur(); });
+    inp.addEventListener('pointerdown', e => e.stopPropagation());
+  }
+  function select(id) { W.sel = id; W.selEdge = null; W.selGroup = null; cardsEl.querySelectorAll('.wcard').forEach(c => c.classList.toggle('sel', c.dataset.id === id)); drawEdges(); placeCardBar(); }
   function editCard(n) {
     const el = cardEl(n.id); if (!el) return;
     const t = el.querySelector('.wtext');
@@ -257,6 +320,11 @@ export function setupWorkspace(ctx) {
     const card = e.target.closest('.wcard');
     if (e.target.closest('.wport') && card) { g = { kind: 'link', from: card.dataset.id }; return; }
     if (card) { const n = noteById(card.dataset.id); g = { kind: 'card', n, el: card, start: [e.clientX, e.clientY], orig: [n.card.x, n.card.y], moved: false, onSrc: !!e.target.closest('.wsrc'), onText: !!e.target.closest('.wtext') }; return; }
+    const frame = e.target.closest('.wgroup');
+    if (frame && e.target.closest('.wghead')) {
+      const ms = members(frame.dataset.group);
+      g = { kind: 'group', gid: frame.dataset.group, ms, orig: ms.map(n => [n.card.x, n.card.y]), start: [e.clientX, e.clientY], moved: false }; return;
+    }
     g = { kind: 'pan', start: [e.clientX, e.clientY], orig: [W.view.x, W.view.y], moved: false, edge: e.target.closest('[data-edge]')?.dataset.edge };
   });
   canvas.addEventListener('pointermove', e => {
@@ -278,9 +346,16 @@ export function setupWorkspace(ctx) {
     if (g.kind === 'card') {
       const dx = (e.clientX - g.start[0]) / W.view.z, dy = (e.clientY - g.start[1]) / W.view.z;
       if (!g.moved && Math.hypot(dx, dy) * W.view.z < 5) return;
-      if (!g.moved) { g.moved = true; g.el.classList.add('lifted'); bar.classList.add('hidden'); }
+      if (!g.moved) { g.moved = true; W.dragging = g.n.id; g.el.classList.add('lifted'); bar.classList.add('hidden'); }
       g.n.card.x = Math.round(g.orig[0] + dx); g.n.card.y = Math.round(g.orig[1] + dy);
       g.el.style.left = g.n.card.x + 'px'; g.el.style.top = g.n.card.y + 'px'; drawEdges(); return;
+    }
+    if (g.kind === 'group') {
+      const dx = (e.clientX - g.start[0]) / W.view.z, dy = (e.clientY - g.start[1]) / W.view.z;
+      if (!g.moved && Math.hypot(dx, dy) * W.view.z < 5) return;
+      g.moved = true; bar.classList.add('hidden');
+      g.ms.forEach((n, i) => { n.card.x = Math.round(g.orig[i][0] + dx); n.card.y = Math.round(g.orig[i][1] + dy); const el = cardEl(n.id); if (el) { el.style.left = n.card.x + 'px'; el.style.top = n.card.y + 'px'; } });
+      drawEdges(); return;
     }
     if (g.kind === 'link') {
       const a = boxOf(g.from); if (!a) return;
@@ -297,20 +372,26 @@ export function setupWorkspace(ctx) {
     if (!g) return;
     if (g.kind === 'pinch') { if (ptrs.size === 0) { g = null; saveView(); } return; }
     const cur = g; g = null;
+    W.dragging = null;
     if (e.type === 'pointercancel') { render(); return; }
     if (cur.kind === 'pan') {
       if (cur.moved) { saveView(); return; }
-      if (cur.edge) { W.sel = null; W.selEdge = cur.edge; drawEdges(); placeCardBar(); return; }
+      if (cur.edge) { W.sel = null; W.selGroup = null; W.selEdge = cur.edge; drawEdges(); placeCardBar(); return; }
       // tap on empty canvas: deselect; a second tap close by within 350 ms adds a note there
       const t = Date.now();
       if (lastTap && t - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) { lastTap = null; const [x, y] = toPlane(e.clientX, e.clientY); addNoteAt(x - CARD_W / 2, y - 20); return; }
       lastTap = { t, x: e.clientX, y: e.clientY };
-      W.sel = null; W.selEdge = null; drawEdges(); placeCardBar(); cardsEl.querySelectorAll('.wcard.sel').forEach(c => c.classList.remove('sel'));
+      W.sel = null; W.selEdge = null; W.selGroup = null; drawEdges(); placeCardBar(); cardsEl.querySelectorAll('.wcard.sel').forEach(c => c.classList.remove('sel'));
+      return;
+    }
+    if (cur.kind === 'group') {
+      if (cur.moved) { changed(); placeCardBar(); return; }
+      W.sel = null; W.selEdge = null; W.selGroup = cur.gid; cardsEl.querySelectorAll('.wcard.sel').forEach(c => c.classList.remove('sel')); drawEdges(); placeCardBar();
       return;
     }
     if (cur.kind === 'card') {
       cur.el.classList.remove('lifted');
-      if (cur.moved) { cur.n.modified = now(); changed(); placeCardBar(); return; }
+      if (cur.moved) { W.dragging = null; cur.el.style.pointerEvents = 'none'; dropInto(cur.n, e); cur.el.style.pointerEvents = ''; tidyGroups(); cur.n.modified = now(); changed(); render(); return; }
       if (cur.onSrc) { goToSource(cur.n); select(cur.n.id); return; }
       if (cur.onText && W.sel === cur.n.id) { editCard(cur.n); return; }
       select(cur.n.id);

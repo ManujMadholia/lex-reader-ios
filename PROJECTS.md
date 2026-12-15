@@ -46,7 +46,7 @@ The split-view canvas beside the PDF (LiquidText / MarginNote style) is stored i
 - An excerpt card is an ordinary project note whose `links[0]` has `annotation` (the highlight in the PDF's sidecar) and `quote`.
   Deleting the card keeps the highlight; the highlight shows a small link dot while a card points at it.
 - `"workspace": { "edges": [ { "id", "from": "<note id>", "to": "<note id>", "created" } ], "views": { "ios": { "x", "y", "z" }, "windows": {…} } }`.
-  `views` is each device's last pan and zoom.
+  `views` is each device's last pan and zoom. `"groups": [ { "id", "title", "created" } ]`; a card in a group has `card.g = "<group id>"`.
 - A workspace always belongs to a project: opening it on a lone PDF makes a project named after the book.
 
 ## Markdown for the PKMS
