@@ -211,13 +211,15 @@ export function setupWorkspace(ctx) {
   }
 
   // ---------- drag a highlight or selection out of the PDF onto the canvas ----------
-  // `make` creates (or returns) the highlight when the drag ends or the button is tapped.
+  // `make` creates (or returns) the highlight; a tap puts it on the canvas, a drag drops it where the finger lifts.
   const ghost = document.createElement('div'); ghost.id = 'wsGhost'; ghost.className = 'hidden'; document.body.appendChild(ghost);
   function dragSource(btn, make, label) {
     btn.addEventListener('pointerdown', e => {
       if (e.button > 0) return;
       e.preventDefault(); e.stopPropagation();
       const start = [e.clientX, e.clientY]; let dragging = false;
+      const annot = make(); // make the highlight now: on touch screens the text selection may not survive the drag
+      if (!annot) { status('Select some text first'); return; }
       btn.setPointerCapture?.(e.pointerId);
       const move = ev => {
         if (!dragging && Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) > 8) {
@@ -231,8 +233,8 @@ export function setupWorkspace(ctx) {
         btn.removeEventListener('pointermove', move); btn.removeEventListener('pointerup', up); btn.removeEventListener('pointercancel', up);
         ghost.classList.add('hidden'); document.body.classList.remove('wsDragging'); canvas.classList.remove('dropping');
         if (ev.type === 'pointercancel') return;
-        if (!dragging) { addExcerpt(make()); ctx.hidePop(); return; }
-        if (overCanvas(ev)) { addExcerpt(make(), [ev.clientX, ev.clientY]); ctx.hidePop(); }
+        if (!dragging || overCanvas(ev)) { addExcerpt(annot, dragging ? [ev.clientX, ev.clientY] : null); }
+        ctx.hidePop();
       };
       btn.addEventListener('pointermove', move); btn.addEventListener('pointerup', up); btn.addEventListener('pointercancel', up);
     });
