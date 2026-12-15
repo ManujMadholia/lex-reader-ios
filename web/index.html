@@ -8,23 +8,45 @@
 <link rel="stylesheet" href="pdfjs/web/pdf_viewer.css">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="ios.css">
+<link rel="stylesheet" href="theme.css">
 </head>
 <body>
 <header id="toolbar">
-  <button id="btnSidebar" class="icon" title="Sidebar (Ctrl+B)">☰</button>
-  <button id="btnOpen" title="Open PDF (Ctrl+O)">Open</button>
-  <button id="btnSave" title="Save highlights and notes into the PDF (Ctrl+S)" disabled>Save</button>
-  <button id="btnNotes" title="Highlights and notes (⌘M)">Notes</button>
-  <button id="btnDict" title="Dictionary (⌘D)">Dictionary</button>
-  <button id="btnProjects" title="Projects: several PDFs with shared notes">Projects</button>
-  <button id="btnAddProj" class="hidden" title="Add this PDF to a project">Add to project</button>
-  <span class="sep"></span>
-  <button id="btnPrev" class="icon" title="Previous page">‹</button>
-  <input id="pageInput" type="text" value="" title="Page number" autocomplete="off">
-  <span id="pageCount">/ 0</span>
-  <button id="btnNext" class="icon" title="Next page">›</button>
-  <span class="sep"></span>
-  <button id="btnZoomOut" class="icon" title="Zoom out (Ctrl+-)">−</button>
+  <div class="tgroup">
+    <button id="btnSidebar" class="icon" title="Pages, contents and dictionary (⌘B)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9 4.5v15"/></svg></button>
+    <button id="btnOpen" class="icon" title="Open PDF (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2 2 0 0 1 6 4.5h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></button>
+    <button id="btnProjects" class="icon" title="Projects: several PDFs with shared notes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg></button>
+  </div>
+  <div id="docTitle" class="docTitle"><span id="docName">Lex Reader</span><span id="docProj"></span></div>
+  <div class="tgroup pager">
+    <button id="btnPrev" class="icon flat" title="Previous page">‹</button>
+    <input id="pageInput" type="text" value="" title="Page number" autocomplete="off">
+    <span id="pageCount">/ 0</span>
+    <button id="btnNext" class="icon flat" title="Next page">›</button>
+  </div>
+  <span class="grow"></span>
+  <div id="findBox">
+    <span class="findIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></span>
+    <input id="findInput" type="search" placeholder="Find" autocomplete="off">
+    <button id="findPrev" class="icon flat" title="Previous match (Shift+Enter)">⌃</button>
+    <button id="findNext" class="icon flat" title="Next match (Enter)">⌄</button>
+    <span id="findCount"></span>
+  </div>
+  <div class="tgroup">
+    <div id="colorPick" title="Highlight colour"></div>
+    <button id="btnHighlight" class="icon" title="Highlight selection (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 4.5 5 5-8.5 8.5H6v-5z"/><path d="M4 20.5h16"/></svg></button>
+  </div>
+  <div class="tgroup">
+    <button id="btnWorkspace" class="icon wide" title="Workspace: the PDF beside a canvas for excerpts and notes (⌘E)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4.5" width="8" height="15" rx="1.5"/><circle cx="16" cy="8" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/><path d="M14.2 9.8 l2.6 5"/></svg><span>Workspace</span></button>
+    <button id="btnNotes" class="icon" title="Highlights and notes (⌘M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4v13H6z"/><path d="M9 11h7M9 14.5h7M9 18h4"/></svg></button>
+    <button id="btnSave" class="accent" title="Write highlights and notes into the PDF (⌘S)" disabled>Save</button>
+    <button id="btnMore" class="icon" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
+  </div>
+</header>
+<div id="moreMenu" class="menu hidden">
+  <button id="btnDict">Dictionary <kbd>⌘D</kbd></button>
+  <button id="btnAddProj" class="hidden">Add this PDF to a project…</button>
+  <div class="mrow"><span>Zoom</span><button id="btnZoomOut" class="icon">−</button>
   <select id="zoomSelect" title="Zoom">
     <option value="auto">Auto</option>
     <option value="page-width">Fit width</option>
@@ -33,21 +55,13 @@
     <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option>
     <option value="custom" hidden></option>
   </select>
-  <button id="btnZoomIn" class="icon" title="Zoom in (Ctrl+=)">+</button>
-  <button id="btnRotate" class="icon" title="Rotate (R)">⟳</button>
-  <span class="sep"></span>
-  <div id="findBox">
-    <input id="findInput" type="search" placeholder="Find in document (Ctrl+F)" autocomplete="off">
-    <button id="findPrev" class="icon" title="Previous match (Shift+Enter)">▲</button>
-    <button id="findNext" class="icon" title="Next match (Enter)">▼</button>
-    <span id="findCount"></span>
-  </div>
-  <span class="grow"></span>
-  <div id="colorPick" title="Highlight colour"></div>
-  <button id="btnHighlight" title="Highlight selection (H)">Highlight</button>
-  <button id="btnNight" class="icon" title="Night mode (Ctrl+Shift+D)">☾</button>
-  <button id="btnRepo" title="Notes repository: where your highlights and notes are synced as Markdown (Obsidian, Logseq or any folder)">Repository</button>
-</header>
+  <button id="btnZoomIn" class="icon">+</button></div>
+  <button id="btnRotate">Rotate pages <kbd>R</kbd></button>
+  <button id="btnNight">Dark mode <kbd>⇧⌘D</kbd></button>
+  <div class="msep"></div>
+  <div class="mlabel">Notes repository</div>
+  <button id="btnRepo" title="Where your highlights and notes are synced as Markdown (Obsidian, Logseq or any folder)">Repository</button>
+</div>
 <div id="projectBar" class="hidden"></div>
 
 <main id="main">
@@ -82,6 +96,23 @@
         <b>Tips:</b> press and hold a word to select it: its legal meaning appears below · tap a colour to highlight, Note to add a note ·
         Save writes highlights into the PDF · pinch to zoom · with a keyboard, ⌘S / ⌘F / ⌘D work as on Windows
       </div>
+    </div>
+  </section>
+
+  <div id="splitter" class="hidden" title="Drag to resize"><span></span></div>
+  <section id="workspace" class="hidden">
+    <div id="wsBar">
+      <b id="wsTitle">Workspace</b><span id="wsSub" class="muted small"></span>
+      <span class="grow"></span>
+      <button id="wsAddNote" title="New note card (or double-tap the canvas)">+ Note</button>
+      <button id="wsFit" title="Show all cards">Fit</button>
+      <span id="wsZoom" class="muted small">100%</span>
+    </div>
+    <div id="wsCanvas">
+      <div id="wsPlane"><svg id="wsEdges" width="1" height="1"></svg><div id="wsCards"></div></div>
+      <div id="wsEmpty"><b>Your workspace</b><p>Select text in the PDF and tap <b>Excerpt</b>, or drag it here, to pull it out as a card that stays linked to its page.</p>
+        <p>Double-tap the canvas for a note. Drag the dot on a card's edge onto another card to connect them.</p></div>
+      <div id="wsCardBar" class="hidden"></div>
     </div>
   </section>
 

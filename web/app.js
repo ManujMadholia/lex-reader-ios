@@ -11,6 +11,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLORS = ['#fff176', '#a5d6a7', '#90caf9', '#f8bbd0', '#ffcc80'];
 const EDITOR_PREFIX = 'pdfjs_internal_editor_';
+let WS = null; // workspace (set up near the end, see workspace.js)
 
 // ---------------- state ----------------
 const S = {
@@ -133,7 +134,7 @@ async function openFile(path, { keepView = false, page = null } = {}) {
   if (S.annots.length) syncRepo();
   startBackgroundScan(token);
   if (old) setTimeout(() => { try { (old.destroy ? old.destroy() : old.loadingTask?.destroy()); } catch {} }, 1000);
-  status(`${info.name} — ${doc.numPages} pages`);
+  status(`${info.name} — ${doc.numPages} pages`); updateTitle();
   renderProjectBar();
   $('#btnAddProj').classList.toggle('hidden', !!projDocOf(S.path));
   if (S.project && S.notesMode === 'project') renderProjectNotes();
@@ -452,7 +453,7 @@ function drawOverlay(n) {
       const v = [...vp.convertToViewportPoint(r[0], r[1]), ...vp.convertToViewportPoint(r[2], r[3])];
       const x = Math.min(v[0], v[2]) / vp.width * 100, y = Math.min(v[1], v[3]) / vp.height * 100;
       const w = Math.abs(v[2] - v[0]) / vp.width * 100, h = Math.abs(v[3] - v[1]) / vp.height * 100;
-      html += `<div class="hl${inPdf ? ' saved' : ''}" data-id="${a.id}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;background:${a.color}"></div>`;
+      html += `<div class="hl${inPdf ? ' saved' : ''}${i === 0 && WS?.cardFor(a.id) ? ' linked' : ''}" data-id="${a.id}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;background:${a.color}"></div>`;
       if (i === 0 && a.note) html += `<div class="notepin" title="${esc(a.note.slice(0, 200))}" style="left:${x + w}%;top:${y}%"></div>`;
     });
   }
@@ -615,11 +616,12 @@ function showSelectionPop() {
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   popState = { kind: 'sel', text };
   const short = wordCount(text) <= 4 && text.length < 60;
-  pop.innerHTML = `<div class="pbar">${swatches(null)}<button data-act="note">Note</button><button data-act="define">Define</button><button data-act="copy">Copy</button></div>
+  pop.innerHTML = `<div class="pbar"><button class="excerpt" title="Tap to put it on the workspace, or drag it there">Excerpt ⇢</button>${swatches(null)}<button data-act="note">Note</button><button data-act="define">Define</button><button data-act="copy">Copy</button></div>
     <div class="pbody">${short ? '<div class="muted small" style="padding-top:8px">Looking up…</div>' : ''}</div>`;
   pop.querySelector('.pbody').classList.toggle('hidden', !short);
   placePop(rect);
   wirePopBar(text);
+  WS.dragSource(pop.querySelector('.excerpt'), () => createFromSelection(S.color), text);
   if (short) defineInto(pop.querySelector('.pbody'), cleanTerm(text), rect);
 }
 function wirePopBar(text, annot) {
@@ -642,11 +644,14 @@ function annotScreenRect(a) {
 }
 function showAnnotPop(a, focusNote) {
   popState = { kind: 'annot', id: a.id };
-  pop.innerHTML = `<div class="pbar">${swatches(a.color)}<button data-act="define">Define</button><button data-act="copy">Copy</button><span class="grow"></span><button data-act="delete" title="Delete highlight">Delete</button></div>
+  const card = WS.cardFor(a.id);
+  pop.innerHTML = `<div class="pbar">${swatches(a.color)}<button data-act="define">Define</button><button data-act="copy">Copy</button>${card ? '<button class="oncanvas" title="Show its card on the workspace">On canvas ⇢</button>' : '<button class="excerpt" title="Tap to put it on the workspace, or drag it there">Excerpt ⇢</button>'}<span class="grow"></span><button data-act="delete" title="Delete highlight">Delete</button></div>
     <div class="pbody">${a.text ? `<div class="muted small" style="margin-top:8px">“${esc(a.text.slice(0, 300))}${a.text.length > 300 ? '…' : ''}”</div>` : ''}
     <textarea placeholder="Add a note…">${esc(a.note || '')}</textarea><div class="muted small">Page ${a.page}${a.author ? ' · ' + esc(a.author) : ''}</div><div class="defBox"></div></div>`;
   placePop(annotScreenRect(a));
   wirePopBar(a.text || '', a);
+  if (card) { pop.querySelector('.oncanvas').onclick = () => { WS.reveal(card.id); hidePop(); }; if (WS.isOn()) WS.reveal(card.id); }
+  else WS.dragSource(pop.querySelector('.excerpt'), () => a, a.text);
   const ta = pop.querySelector('textarea');
   const commit = () => {
     const v = ta.value.trim();
@@ -967,6 +972,18 @@ function renderColorPick() {
   });
 }
 function setNight(on) { document.body.classList.toggle('night', on); $('#btnNight').classList.toggle('on', on); api.settingsSet({ night: on }); }
+function updateTitle() {
+  $('#docName').textContent = S.info ? S.info.name.replace(/\.pdf$/i, '') : 'Lex Reader';
+  $('#docProj').textContent = S.project && S.project.name !== $('#docName').textContent ? S.project.name : '';
+}
+// the ⋯ menu: secondary commands (dictionary, zoom, rotate, dark mode, notes repository)
+function showMenu(on) {
+  const m = $('#moreMenu'); m.classList.toggle('hidden', !on); $('#btnMore').classList.toggle('on', on);
+  if (on) { const r = $('#btnMore').getBoundingClientRect(); m.style.top = r.bottom + 6 + 'px'; m.style.right = Math.max(8, innerWidth - r.right) + 'px'; }
+}
+$('#btnMore').onclick = () => showMenu($('#moreMenu').classList.contains('hidden'));
+$('#moreMenu').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('.mrow')) showMenu(false); });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#moreMenu, #btnMore')) showMenu(false); });
 
 // ---------------- events ----------------
 $('#btnOpen').onclick = chooseAndOpen;
@@ -1058,7 +1075,7 @@ api.onOpenRequest?.(({ file, page }) => {
   else openFile(file, { page });
 });
 // keep the text selection when clicking toolbar / popup buttons
-for (const el of [pop, $('#toolbar')]) el.addEventListener('mousedown', e => { if (!e.target.closest('input, textarea, select')) e.preventDefault(); });
+for (const el of [pop, $('#toolbar'), $('#moreMenu')]) el.addEventListener('mousedown', e => { if (!e.target.closest('input, textarea, select')) e.preventDefault(); });
 document.addEventListener('mousedown', e => { if (popState && !pop.contains(e.target) && !container.contains(e.target)) hidePop(); });
 container.addEventListener('scroll', () => { if (popState && !pop.contains(document.activeElement)) hidePop(); }, { passive: true });
 container.addEventListener('wheel', e => {
@@ -1077,6 +1094,7 @@ document.addEventListener('keydown', e => {
     if (k === 'b') { e.preventDefault(); showSidebar($('#sidebar').classList.contains('hidden')); return; }
     if (k === 'd' && e.shiftKey) { e.preventDefault(); setNight(!document.body.classList.contains('night')); return; }
     if (k === 'd') { e.preventDefault(); const t = getSelection().toString().trim(); if (t) panelDefine(cleanTerm(t)); else { showSidebar(true); selectTab('dict'); } return; }
+    if (k === 'e') { e.preventDefault(); WS.show(!WS.isOn()); return; }
     if (k === 'm') { e.preventDefault(); showNotes($('#notesPanel').classList.contains('hidden')); return; }
     if (k === 'n') { e.preventDefault(); api.newWindow(null); return; }
     if (k === 'i' && e.shiftKey) { api.toggleDevtools(); return; }
@@ -1183,9 +1201,11 @@ function openProject(p, { open = true } = {}) {
   const want = p.documents.find(d => d.id === p.activeDoc) || p.documents[0];
   if (open && want?.locators?.ios && want.locators.ios !== S.path) openFile(want.locators.ios);
   setNotesMode('project');
+  WS?.projectChanged(); updateTitle();
 }
 function closeProject() {
-  S.project = null; api.settingsSet({ currentProject: null });
+  if (WS?.isOn()) WS.show(false);
+  S.project = null; api.settingsSet({ currentProject: null }); updateTitle();
   $('#notesTabs').classList.add('hidden');
   setNotesMode('pdf'); renderProjectBar();
 }
@@ -1347,6 +1367,14 @@ function renderRecent() {
   }).join('') : '';
   $('#recent').querySelectorAll('.ritem').forEach(el => el.onclick = () => openFile(el.dataset.p));
 }
+// ---------------- workspace (split view with a canvas of excerpts and notes; see workspace.js) ----------------
+const { setupWorkspace } = await import('./workspace.js');
+WS = setupWorkspace({
+  S, $, esc, newId, now, status, COLORS, debounce, viewer, api, device: window.LEX_IOS ? 'ios' : 'windows',
+  saveProject, projDocOf, addDocs, openProject, renderProjectBar, openFile, goToAnnot, hidePop, showNotes, redrawAll,
+  locOf: d => d.locators?.[window.LEX_IOS ? 'ios' : 'windows'] || null,
+  notesChanged: () => { if (S.notesMode === 'project' && !$('#notesPanel').classList.contains('hidden')) renderProjectNotes(); },
+});
 const init = await api.init();
 S.settings = init.settings;
 S.color = COLORS.includes(init.settings.color) ? init.settings.color : COLORS[0];
@@ -1363,4 +1391,5 @@ updateRepoButton();
 if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.currentProject); if (p) openProject(p, { open: !init.file }); }
 if (init.file) openFile(init.file, { page: init.page });
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
+if (S.settings.workspace && S.project) WS.show(true);
 window.__lex = { S, viewer, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects };

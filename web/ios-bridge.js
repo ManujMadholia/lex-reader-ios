@@ -283,6 +283,16 @@
     onSaveAndClose() {},
     // iOS additions
     onOpenRequest(cb) { openListeners.push(cb); },
+    displayName,
+    async booksFolderChoose() {
+      const r = await L.pickFolder();
+      if (r.cancelled) return null;
+      names.folders[r.id] = r.name;
+      settings.books = { id: r.id, name: r.name }; saveSettings();
+      return settings.books;
+    },
+    async booksList(rel) { return (await L.folderList({ id: settings.books.id, rel: rel || '' })).items; },
+    booksDocId(rel) { return `f:${settings.books.id}/${rel}`; },
     docKey: name => backupKey(name),
     async pickPdfFiles() {
       const r = await L.pickPdfs();
