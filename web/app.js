@@ -1344,13 +1344,21 @@ function buildProjectNote() {
   const link = (d, page) => d?.locators?.ios ? `lexreader://open?file=${encodeURIComponent(d.locators.ios)}&page=${page || 1}` : '';
   let g = `${p.documents.length} PDFs · ${p.notes.length} project notes · updated ${today}\n\n## Documents\n`;
   for (const d of p.documents) g += `- ${link(d) ? `[${d.name}](${link(d)})` : d.name}\n`;
-  g += `\n## Project notes\n`;
-  for (const n of p.notes) {
-    const l = n.links?.[0]; const d = l && p.documents.find(x => x.id === l.doc);
-    g += `\n${n.text || '(empty)'}\n`;
-    if (noteQuote(n)) g += `> ${noteQuote(n).replace(/\s+/g, ' ')}\n`;
-    if (d) g += `— [${d.name.replace(/\.pdf$/i, '')}, p. ${l.page}](${link(d, l.page)})\n`;
-  }
+  // project notes as a nested list, following the workspace outline (note.tree)
+  g += `\n## Project notes\n\n`;
+  const known = new Set(p.notes.map(n => n.id));
+  const par = n => (n.tree?.parent && known.has(n.tree.parent)) ? n.tree.parent : null;
+  const kids = pid => p.notes.filter(n => par(n) === pid).sort((a, b) => (a.tree?.o ?? 1e9) - (b.tree?.o ?? 1e9) || (a.created || '').localeCompare(b.created || ''));
+  const walk = (pid, depth) => {
+    for (const n of kids(pid)) {
+      const l = n.links?.[0]; const d = l && p.documents.find(x => x.id === l.doc); const pad = '  '.repeat(depth);
+      const q = noteQuote(n).replace(/\s+/g, ' ');
+      g += `${pad}- ${q ? `“${q}”` : ''}${q && n.text ? ' ' : ''}${n.text ? n.text.replace(/\n+/g, ' ') : ''}${!q && !n.text ? '(empty)' : ''}`;
+      g += d ? ` ([${d.name.replace(/\.pdf$/i, '')}, p. ${l.page}](${link(d, l.page)}))\n` : '\n';
+      walk(n.id, depth + 1);
+    }
+  };
+  walk(null, 0);
   return { header: `---\ntitle: "${p.name.replace(/"/g, "'")}"\ntags: [reading-project]\n---\n# ${p.name}\n\n`, generated: g };
 }
 const syncProjectNote = debounce(async () => {
@@ -1392,4 +1400,4 @@ if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.curr
 if (init.file) openFile(init.file, { page: init.page });
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
 if (S.settings.workspace && S.project) WS.show(true);
-window.__lex = { S, viewer, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects };
+window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects };

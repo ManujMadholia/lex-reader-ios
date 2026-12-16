@@ -3,6 +3,7 @@
 // usual links[0] = { doc, page, annotation, quote }, so it jumps back to its highlight. Connections: project.workspace.edges.
 // Shared by the Windows and iPad apps: everything platform-specific comes in through ctx.
 
+import { setupTree } from './mindmap.js';
 const CARD_W = 260;
 const GPAD = 18, GHEAD = 30; // group frame padding and title height
 const ZMIN = 0.2, ZMAX = 2.5;
@@ -87,6 +88,7 @@ export function setupWorkspace(ctx) {
   }
   function render() {
     if (!W.on) return;
+    TREE.render();
     const ns = cardNotes();
     $('#wsTitle').textContent = proj() ? proj().name : 'Workspace';
     $('#wsSub').textContent = proj() ? `${ns.length} card${ns.length === 1 ? '' : 's'} · ${proj().documents.length} PDF${proj().documents.length === 1 ? '' : 's'}` : '';
@@ -249,16 +251,26 @@ export function setupWorkspace(ctx) {
     if (!a) return null;
     const p = ensureProject(); if (!p) return null;
     const existing = cardFor(a.id);
-    if (existing) { if (!W.on) show(true); reveal(existing); select(existing.id); return existing; }
+    if (existing) { if (!W.on) show(true); reveal(existing); select(existing.id); if (TREE.mode() !== 'canvas') TREE.select(existing.id); return existing; }
     const d = ctx.projDocOf(S.path);
     if (!W.on) show(true);
     const [x, y] = at ? toPlane(at[0], at[1]).map((v, i) => v - (i ? 20 : CARD_W / 2)) : freeSpot();
     const n = { id: newId(), text: '', color: a.color, created: now(), modified: now(),
       links: [{ doc: d.id, page: a.page, annotation: a.id, quote: (a.text || '').slice(0, 2000) }], card: { x: Math.round(x), y: Math.round(y), w: CARD_W } };
+    const parent = TREE.parentForNew();
+    if (parent) n.tree = { parent, o: p.notes.filter(x => x.tree?.parent === parent).length };
     p.notes.push(n); changed(); render(); select(n.id); reveal(n);
+    if (TREE.mode() !== 'canvas') TREE.select(n.id);
     ctx.redrawAll(); ctx.notesChanged?.();
     return n;
   }
+  function newNote(extra) {
+    const p = ensureProject(); if (!p) return null;
+    const n = { id: newId(), text: '', color: S.color || COLORS[0], created: now(), modified: now(), links: [], ...extra };
+    p.notes.push(n); changed(); ctx.notesChanged?.();
+    return n;
+  }
+  const TREE = setupTree({ ...ctx, newNote: e => newNote(e), goToSource: n => goToSource(n), saveProject: ctx.saveProject });
   function addNoteAt(x, y) {
     const p = ensureProject(); if (!p) { status('Open a PDF or a project first.'); return; }
     const n = { id: newId(), text: '', color: S.color || COLORS[0], created: now(), modified: now(), links: [], card: { x: Math.round(x), y: Math.round(y), w: CARD_W } };
@@ -443,15 +455,27 @@ export function setupWorkspace(ctx) {
     $('#workspace').classList.toggle('hidden', !on); splitter.classList.toggle('hidden', !on);
     $('#btnWorkspace').classList.toggle('on', on);
     if (on) { ctx.showNotes(false); const v = wsData()?.views?.[ctx.device]; if (v) W.view = { ...v }; }
-    applySplit(); applyView(); render();
+    applySplit(); applyView();
+    if (on) setMode(S.settings.wsMode || 'canvas'); else render();
     ctx.api.settingsSet({ workspace: on });
     setTimeout(refitPdf, 30);
     if (on && v0() && cardNotes().length) setTimeout(fitAll, 60);
   }
   const v0 = () => !wsData()?.views?.[ctx.device];
   $('#btnWorkspace').onclick = () => show(!W.on);
-  $('#wsFit').onclick = fitAll;
-  $('#wsAddNote').onclick = () => { const r = canvas.getBoundingClientRect(); const [x, y] = toPlane(r.left + r.width / 2, r.top + r.height / 3); addNoteAt(x - CARD_W / 2, y); };
+  $('#wsFit').onclick = () => (TREE.mode() === 'map' ? TREE.fit() : fitAll());
+  function setMode(m) {
+    TREE.setMode(m);
+    canvas.classList.toggle('hidden', m !== 'canvas');
+    document.querySelectorAll('#wsModes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+    $('#wsFit').classList.toggle('hidden', m === 'outline');
+    $('#wsZoom').classList.toggle('hidden', m !== 'canvas');
+    ctx.api.settingsSet({ wsMode: m }); S.settings.wsMode = m;
+    if (m === 'canvas') render();
+  }
+  document.querySelectorAll('#wsModes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+  $('#wsAddNote').onclick = () => {
+    if (TREE.mode() !== 'canvas') { const parent = TREE.parentForNew(); const n = newNote(parent ? { tree: { parent, o: 1e6 } } : {}); TREE.select(n.id); return; } const r = canvas.getBoundingClientRect(); const [x, y] = toPlane(r.left + r.width / 2, r.top + r.height / 3); addNoteAt(x - CARD_W / 2, y); };
   addEventListener('resize', ctx.debounce(() => { refitPdf(); if (W.on) { drawEdges(); placeCardBar(); } }, 200));
 
   return {

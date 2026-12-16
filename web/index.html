@@ -104,6 +104,7 @@
     <div id="wsBar">
       <b id="wsTitle">Workspace</b><span id="wsSub" class="muted small"></span>
       <span class="grow"></span>
+      <div id="wsModes" class="segs"><button data-mode="canvas" class="on">Canvas</button><button data-mode="outline">Outline</button><button data-mode="map">Mind map</button></div>
       <button id="wsAddNote" title="New note card (or double-tap the canvas)">+ Note</button>
       <button id="wsFit" title="Show all cards">Fit</button>
       <span id="wsZoom" class="muted small">100%</span>
@@ -114,6 +115,9 @@
         <p>Double-tap the canvas for a note. Drop a card on another to group them. Drag the dot on a card's edge onto another card to connect them.</p></div>
       <div id="wsCardBar" class="hidden"></div>
     </div>
+    <div id="wsOutline" class="hidden"></div>
+    <div id="wsMap" class="hidden"><div id="wsMapPlane"><svg id="wsMapLines" width="1" height="1"></svg><div id="wsMapNodes"></div></div></div>
+    <div id="wsTreeBar" class="hidden"></div>
   </section>
 
   <aside id="notesPanel" class="panel hidden">
