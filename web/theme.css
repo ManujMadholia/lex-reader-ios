@@ -321,3 +321,4 @@ body.ws-touch #wsCardBar button { min-height: 40px; }
 #wsBar { overflow-x: auto; scrollbar-width: none; }
 #wsBar::-webkit-scrollbar { display: none; }
 #wsCardBar { flex-wrap: wrap; max-width: calc(100% - 12px); white-space: normal; }
+.mnode .mpg { margin-top: 4px; font-size: 11px; font-weight: 600; color: var(--accent); }

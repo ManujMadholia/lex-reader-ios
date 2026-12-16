@@ -491,10 +491,11 @@ export function setupWorkspace(ctx) {
   addEventListener('resize', ctx.debounce(() => { refitPdf(); if (W.on) { drawEdges(); placeCardBar(); } }, 200));
 
   return {
-    show, render, addExcerpt, dragSource, reveal: id => { const n = noteById(id); if (n) { if (!W.on) show(true); reveal(n); select(n.id); } },
-    cardFor: id => cardFor(id), isOn: () => W.on, selected: () => (W.on && TREE.mode() === 'canvas' ? W.sel : null),
-    cardRect: id => { const el = W.on && TREE.mode() === 'canvas' && cardEl(id); return el ? el.getBoundingClientRect() : null; },
-    noteById: id => noteById(id), canvasRect: () => canvas.getBoundingClientRect(),
+    show, render, addExcerpt, dragSource, reveal: id => { const n = noteById(id); if (n) { if (!W.on) show(true); if (TREE.mode() !== 'canvas') { TREE.select(n.id); return; } reveal(n); select(n.id); } },
+    // the selected card, mind-map node or outline row, for the line to its passage
+    cardFor: id => cardFor(id), isOn: () => W.on, selected: () => (!W.on ? null : TREE.mode() === 'canvas' ? W.sel : TREE.selected()),
+    cardRect: id => { if (!W.on) return null; const el = TREE.mode() === 'canvas' ? cardEl(id) : TREE.elFor(id); return el ? el.getBoundingClientRect() : null; },
+    noteById: id => noteById(id), canvasRect: () => (TREE.mode() === 'canvas' ? canvas : TREE.hostEl()).getBoundingClientRect(),
     projectChanged() { if (W.on) { const v = wsData()?.views?.[ctx.device]; if (v) W.view = { ...v }; applyView(); render(); } },
   };
 }

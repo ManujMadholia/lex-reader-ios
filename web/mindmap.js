@@ -11,21 +11,47 @@ export function setupTree(ctx) {
   const notes = () => proj()?.notes || [];
   const byId = id => notes().find(n => n.id === id);
   const quoteOf = n => n.links?.find(l => l.quote)?.quote || n.quote || '';
-  const parentOf = n => (n.tree?.parent && byId(n.tree.parent)) ? n.tree.parent : null;
+  // A note's parent: its own tree position if it has one; otherwise the canvas decides (MarginNote / LiquidText habit, so the
+  // map and the workspace agree): the older card it is linked to, else the first card of its group.
+  let pm = null; // parent map, rebuilt when notes change
+  function buildPm() {
+    pm = new Map();
+    const ns = notes(), ws = proj()?.workspace || {}, edges = ws.edges || [];
+    for (const n of ns) if (n.tree && n.tree.parent && byId(n.tree.parent)) pm.set(n.id, n.tree.parent); else if (n.tree) pm.set(n.id, null);
+    const older = (a, b) => (a.created || '') < (b.created || '') || ((a.created || '') === (b.created || '') && ns.indexOf(a) < ns.indexOf(b));
+    const upHits = (from, target) => { for (let p = from, i = 0; p && i < 500; p = pm.get(p), i++) if (p === target) return true; return false; };
+    for (const n of [...ns].sort((a, b) => (older(a, b) ? -1 : 1))) {
+      if (pm.has(n.id) || !n.card) continue;
+      let cand = null;
+      const linked = edges.map(e => e.to === n.id ? e.from : e.from === n.id ? e.to : null).map(byId).filter(x => x?.card && older(x, n));
+      if (linked.length) cand = linked.sort((a, b) => (older(a, b) ? -1 : 1))[0];
+      if (!cand && n.card.g) { const head = ns.filter(x => x.card?.g === n.card.g).sort((a, b) => (older(a, b) ? -1 : 1))[0]; if (head && head !== n) cand = head; }
+      pm.set(n.id, cand && !upHits(cand.id, n.id) ? cand.id : null);
+    }
+  }
+  const parentOf = n => { if (!n) return null; if (!pm) buildPm(); return pm.get(n.id) ?? null; };
   function kids(pid) {
     return notes().filter(n => parentOf(n) === pid)
       .sort((a, b) => (a.tree?.o ?? 1e9) - (b.tree?.o ?? 1e9) || (a.created || '').localeCompare(b.created || ''));
   }
   const renumber = pid => kids(pid).forEach((n, i) => { n.tree = { parent: pid, o: i }; });
   const isAncestor = (a, b) => { for (let p = b; p; p = parentOf(byId(p))) if (p === a) return true; return false; }; // a is b or above b
-  function changed() { proj().updated = now(); ctx.saveProject(); ctx.notesChanged?.(); }
+  function changed() { pm = null; proj().updated = now(); ctx.saveProject(); ctx.notesChanged?.(); }
   function moveTo(n, pid, index) {
     if (pid && isAncestor(n.id, pid)) return false;
     const old = parentOf(n);
     const sib = kids(pid).filter(x => x !== n);
     sib.splice(index == null ? sib.length : Math.max(0, Math.min(index, sib.length)), 0, n);
     sib.forEach((x, i) => { x.tree = { parent: pid, o: i }; });
-    if (old !== pid) renumber(old);
+    if (old !== pid) {
+      renumber(old);
+      // keep the canvas in step: the link to the old parent goes, a link to the new parent comes
+      const ws = proj().workspace ||= {}; ws.edges ||= [];
+      const same = (e, a, b) => (e.from === a && e.to === b) || (e.from === b && e.to === a);
+      if (old) ws.edges = ws.edges.filter(e => !same(e, old, n.id));
+      const pn = pid && byId(pid);
+      if (pn?.card && n.card && !ws.edges.some(e => same(e, pid, n.id))) ws.edges.push({ id: crypto.randomUUID(), from: pid, to: n.id, created: now() });
+    }
     n.modified = now(); changed(); return true;
   }
   function label(n) {
@@ -67,10 +93,11 @@ export function setupTree(ctx) {
     const list = [];
     const walk = (pid, depth) => { for (const n of kids(pid)) { list.push([n, depth]); if (!T.collapsed.has(n.id)) walk(n.id, depth + 1); } };
     walk(null, 1);
-    mapNodes.innerHTML = `<div class="mnode mroot" data-id="" style="width:${NW}px">${esc(p.name)}</div>` + list.map(([n]) => {
+    const title = p.name.split(/ -- | — /)[0].replace(/_/g, ':').replace(/\s+/g, ' ').trim();
+    mapNodes.innerHTML = `<div class="mnode mroot" data-id="" style="width:${NW}px" title="${esc(p.name)}">${esc(title.length > 90 ? title.slice(0, 88) + '…' : title)}</div>` + list.map(([n]) => {
       const { q, t } = label(n), k = kids(n.id).length;
       return `<div class="mnode${T.sel === n.id ? ' sel' : ''}${q ? ' mq' : ''}" data-id="${n.id}" style="width:${NW}px;--c:${n.color || COLORS[0]}">
-        ${t ? `<div class="mt">${esc(t)}</div>` : ''}${q ? `<div class="mquote">${esc(q)}</div>` : ''}${!t && !q ? '<div class="mt empty">Empty note</div>' : ''}
+        ${t ? `<div class="mt">${esc(t)}</div>` : ''}${q ? `<div class="mquote">${esc(q)}</div>` : ''}${!t && !q ? '<div class="mt empty">Empty note</div>' : ''}${n.links?.[0]?.page ? `<div class="mpg">p. ${n.links[0].page}</div>` : ''}
         ${k && T.collapsed.has(n.id) ? `<span class="mcount">+${k}</span>` : ''}</div>`;
     }).join('');
     const h = {}; mapNodes.querySelectorAll('.mnode').forEach(el => { h[el.dataset.id] = el.offsetHeight; });
@@ -100,7 +127,8 @@ export function setupTree(ctx) {
     mapLines.innerHTML = lines;
     applyView();
   }
-  function applyView() { mapPlane.style.transform = `translate(${T.view.x}px, ${T.view.y}px) scale(${T.view.z})`; placeBar(); }
+  function applyView() { mapPlane.style.transform = `translate(${T.view.x}px, ${T.view.y}px) scale(${T.view.z})`; placeBar(); ctx.onView?.(); }
+  outEl.addEventListener('scroll', () => ctx.onView?.(), { passive: true });
 
   // pan / pinch / drag a node onto another to re-parent it
   const ptrs = new Map(); let g = null;
@@ -163,7 +191,7 @@ export function setupTree(ctx) {
   for (const t of ['gesturestart', 'gesturechange', 'gestureend']) mapEl.addEventListener(t, e => e.preventDefault(), { passive: false });
 
   // ---------- selection bar (both views) ----------
-  function select(id) { T.sel = id; outEl.querySelectorAll('.orow').forEach(r => r.classList.toggle('sel', r.dataset.id === id)); mapNodes.querySelectorAll('.mnode').forEach(r => r.classList.toggle('sel', r.dataset.id === id)); placeBar(); }
+  function select(id) { T.sel = id; ctx.onView?.(); outEl.querySelectorAll('.orow').forEach(r => r.classList.toggle('sel', r.dataset.id === id)); mapNodes.querySelectorAll('.mnode').forEach(r => r.classList.toggle('sel', r.dataset.id === id)); placeBar(); }
   function placeBar() {
     const n = T.sel && byId(T.sel);
     const host = T.mode === 'outline' ? outEl : mapEl;
@@ -206,6 +234,7 @@ export function setupTree(ctx) {
   }
 
   function render() {
+    pm = null;
     if (T.mode === 'outline') renderOutline();
     if (T.mode === 'map') renderMap();
     placeBar();
@@ -220,13 +249,14 @@ export function setupTree(ctx) {
     T.view = { z, x: 30 - x1 * z, y: Math.max(30, (r.height - (y2 - y1) * z) / 2) - y1 * z }; applyView();
   }
   return {
-    setMode(m) { T.mode = m; outEl.classList.toggle('hidden', m !== 'outline'); mapEl.classList.toggle('hidden', m !== 'map'); render(); if (m === 'map') fit(); },
-    render, fit, mode: () => T.mode,
+    setMode(m) { T.mode = m; outEl.classList.toggle('hidden', m !== 'outline'); mapEl.classList.toggle('hidden', m !== 'map'); render(); if (m === 'map') fit(); ctx.onView?.(); },
+    render, fit, mode: () => T.mode, selected: () => T.sel,
+    elFor: id => (T.mode === 'outline' ? outEl : mapEl).querySelector(`[data-id="${id}"]`), hostEl: () => (T.mode === 'outline' ? outEl : mapEl),
     // MarginNote habit: a new excerpt goes under the selected card
     parentForNew: () => (T.mode !== 'canvas' && T.sel && byId(T.sel)) ? T.sel : null,
     select(id) {
       T.sel = id; if (id) { for (let p = parentOf(byId(id)); p; p = parentOf(byId(p))) T.collapsed.delete(p); }
-      render();
+      render(); ctx.onView?.();
       // keep the selected node in view
       const host = T.mode === 'outline' ? outEl : T.mode === 'map' ? mapEl : null;
       const el = host && id && host.querySelector(`[data-id="${id}"]`); if (!el) return;
