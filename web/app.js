@@ -11,6 +11,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLORS = ['#fff176', '#a5d6a7', '#90caf9', '#f8bbd0', '#ffcc80'];
 const EDITOR_PREFIX = 'pdfjs_internal_editor_';
+let LX = null; // collapse, link lines, margin comments (liquid.js)
 let WS = null; // workspace (set up near the end, see workspace.js)
 
 // ---------------- state ----------------
@@ -111,6 +112,7 @@ async function openFile(path, { keepView = false, page = null } = {}) {
     S.sidecarFile = r.file || null;
   }
   viewer.setDocument(doc);
+  LX?.docChanged();
   linkService.setDocument(doc, null);
   $('#welcome').classList.add('hidden');
   $('#pageCount').textContent = '/ ' + doc.numPages;
@@ -185,6 +187,7 @@ eventBus.on('pagechanging', e => {
   markCurrentNotes(e.pageNumber);
   savePosition();
 });
+eventBus.on('updateviewarea', () => LX?.redraw());
 eventBus.on('scalechanging', e => {
   const sel = $('#zoomSelect');
   const v = String(e.presetValue || e.scale);
@@ -397,6 +400,7 @@ const writeSidecar = debounce(async () => {
 }, 400);
 function touch(pages) {
   [...new Set(pages)].forEach(drawOverlay);
+  LX?.annotsChanged();
   renderNotes(); updateDirty(); writeSidecar();
 }
 function updateDirty() {
@@ -458,6 +462,7 @@ function drawOverlay(n) {
     });
   }
   layer.innerHTML = html;
+  LX?.redraw();
 }
 function redrawAll() { for (let i = 1; i <= (S.doc?.numPages || 0); i++) drawOverlay(i); }
 
@@ -605,6 +610,14 @@ function placePop(rect) {
   if (top + ph > innerHeight - 8) top = Math.max(8, rect.top - ph - 8);
   pop.style.left = left + 'px'; pop.style.top = top + 'px';
 }
+const PI = {
+  excerpt: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="9" height="14" rx="1.5"/><path d="M15 12h6m-3-3 3 3-3 3"/></svg>',
+  note: '<svg viewBox="0 0 24 24"><path d="M5 5h14v10H10l-5 4z"/></svg>',
+  define: '<svg viewBox="0 0 24 24"><path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5v13c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z"/><path d="M12 6v13"/></svg>',
+  copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M5 15V5.5A1.5 1.5 0 0 1 6.5 4H15"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/></svg>',
+  canvas: '<svg viewBox="0 0 24 24"><circle cx="7" cy="8" r="2.5"/><circle cx="17" cy="16" r="2.5"/><path d="m9 9.5 6 5"/></svg>',
+};
 function swatches(cur) { return COLORS.map(c => `<span class="swatch${c === cur ? ' sel' : ''}" data-color="${c}" style="background:${c}"></span>`).join(''); }
 function wordCount(t) { return t.split(/\s+/).filter(Boolean).length; }
 function cleanTerm(t) { return t.replace(/[“”‘’"'()[\]{}<>,.;:!?—–]+/g, ' ').replace(/\s+/g, ' ').trim(); }
@@ -616,7 +629,7 @@ function showSelectionPop() {
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   popState = { kind: 'sel', text };
   const short = wordCount(text) <= 4 && text.length < 60;
-  pop.innerHTML = `<div class="pbar"><button class="excerpt" title="Tap to put it on the workspace, or drag it there">Excerpt ⇢</button>${swatches(null)}<button data-act="note">Note</button><button data-act="define">Define</button><button data-act="copy">Copy</button></div>
+  pop.innerHTML = `<div class="pbar"><button class="excerpt" title="Tap to put it on the workspace, or drag it there">${PI.excerpt}<span>Excerpt</span></button><span class="pdiv"></span><span class="pswatches">${swatches(null)}</span><span class="pdiv"></span><button data-act="note" title="Highlight and add a note">${PI.note}<span>Note</span></button><button data-act="define" title="Look it up in the dictionaries">${PI.define}<span>Define</span></button><button data-act="copy" title="Copy">${PI.copy}</button></div>
     <div class="pbody">${short ? '<div class="muted small" style="padding-top:8px">Looking up…</div>' : ''}</div>`;
   pop.querySelector('.pbody').classList.toggle('hidden', !short);
   placePop(rect);
@@ -645,7 +658,7 @@ function annotScreenRect(a) {
 function showAnnotPop(a, focusNote) {
   popState = { kind: 'annot', id: a.id };
   const card = WS.cardFor(a.id);
-  pop.innerHTML = `<div class="pbar">${swatches(a.color)}<button data-act="define">Define</button><button data-act="copy">Copy</button>${card ? '<button class="oncanvas" title="Show its card on the workspace">On canvas ⇢</button>' : '<button class="excerpt" title="Tap to put it on the workspace, or drag it there">Excerpt ⇢</button>'}<span class="grow"></span><button data-act="delete" title="Delete highlight">Delete</button></div>
+  pop.innerHTML = `<div class="pbar">${card ? `<button class="oncanvas" title="Show its card on the workspace">${PI.canvas}<span>On workspace</span></button>` : `<button class="excerpt" title="Tap to put it on the workspace, or drag it there">${PI.excerpt}<span>Excerpt</span></button>`}<span class="pdiv"></span><span class="pswatches">${swatches(a.color)}</span><span class="pdiv"></span><button data-act="define" title="Look it up in the dictionaries">${PI.define}</button><button data-act="copy" title="Copy">${PI.copy}</button><span class="grow"></span><button data-act="delete" class="danger" title="Delete highlight">${PI.trash}</button></div>
     <div class="pbody">${a.text ? `<div class="muted small" style="margin-top:8px">“${esc(a.text.slice(0, 300))}${a.text.length > 300 ? '…' : ''}”</div>` : ''}
     <textarea placeholder="Add a note…">${esc(a.note || '')}</textarea><div class="muted small">Page ${a.page}${a.author ? ' · ' + esc(a.author) : ''}</div><div class="defBox"></div></div>`;
   placePop(annotScreenRect(a));
@@ -1117,9 +1130,11 @@ document.addEventListener('keydown', e => {
 });
 
 // drag & drop
-document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragover'); });
+const fileDrag = e => [...(e.dataTransfer?.types || [])].includes('Files');
+document.addEventListener('dragover', e => { if (!fileDrag(e)) return; e.preventDefault(); document.body.classList.add('dragover'); });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragover'); });
 document.addEventListener('drop', e => {
+  if (!fileDrag(e)) return;
   e.preventDefault(); document.body.classList.remove('dragover');
   const files = [...e.dataTransfer.files].filter(f => /\.pdf$/i.test(f.name)).map(f => api.pathForFile(f));
   if (!files.length) return;
@@ -1378,6 +1393,7 @@ function renderRecent() {
 // ---------------- workspace (split view with a canvas of excerpts and notes; see workspace.js) ----------------
 const { setupWorkspace } = await import('./workspace.js');
 WS = setupWorkspace({
+  onView: () => LX?.redraw(),
   S, $, esc, newId, now, status, COLORS, debounce, viewer, api, device: window.LEX_IOS ? 'ios' : 'windows',
   saveProject, openFile, goToAnnot, hidePop, showNotes, redrawAll,
   project: () => S.project,
@@ -1402,6 +1418,12 @@ WS = setupWorkspace({
   },
   notesChanged: () => { if (S.notesMode === 'project' && !$('#notesPanel').classList.contains('hidden')) renderProjectNotes(); },
 });
+const { setupLiquid } = await import('./liquid.js');
+LX = setupLiquid({
+  S, $, esc, viewer, api, status, WS: () => WS, createFromSelection, hidePop, showAnnotPop, pageViewOf, listed,
+  isOpenDoc: id => !!S.path && projDocOf(S.path)?.id === id,
+  docName: id => S.project?.documents.find(d => d.id === id)?.name?.replace(/\.pdf$/i, ''),
+});
 const init = await api.init();
 S.settings = init.settings;
 S.color = COLORS.includes(init.settings.color) ? init.settings.color : COLORS[0];
@@ -1419,4 +1441,4 @@ if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.curr
 if (init.file) openFile(init.file, { page: init.page });
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
 if (S.settings.workspace && S.project) WS.show(true);
-window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects };
+window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects, touch, get LX() { return LX; }, get WS() { return WS; } };

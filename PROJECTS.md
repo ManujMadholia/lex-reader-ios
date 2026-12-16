@@ -50,6 +50,9 @@ The split-view canvas beside the PDF (LiquidText / MarginNote style) is stored i
 - Outline / mind map (iPad 0.6.0): a note's place in the tree is `"tree": { "parent": "<note id>" | null, "o": <order among siblings> }`.
   Notes without `tree` are top-level, oldest first. The project's Markdown note lists project notes as a nested list in this order.
 - A workspace always belongs to a project: opening it on a lone PDF makes a project named after the book.
+- Headings on the canvas (iPad 0.7.0 / Windows 0.5.0): a note with `"card": { …, "kind": "heading" }`; its `text` is the heading.
+  Dropping a card onto another card adds an edge between them (and the card joins that card's group, if any).
+- Settings, not in the project: `marginNotes` (false hides comments in the margin). Collapsed (folded) views are not saved.
 
 ## Markdown for the PKMS
 - Per book: `Reading Notes/<book>.md` (unchanged).

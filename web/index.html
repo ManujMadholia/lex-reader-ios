@@ -37,6 +37,7 @@
     <button id="btnHighlight" class="icon" title="Highlight selection (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 4.5 5 5-8.5 8.5H6v-5z"/><path d="M4 20.5h16"/></svg></button>
   </div>
   <div class="tgroup">
+    <button id="btnCollapse" class="icon" title="Collapse the PDF to just your highlights (or pinch the page vertically)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h14M5 20.5h14"/><path d="m8.5 7.5 3.5 3.5 3.5-3.5M8.5 16.5l3.5-3.5 3.5 3.5"/></svg></button>
     <button id="btnWorkspace" class="icon wide" title="Workspace: the PDF beside a canvas for excerpts and notes (⌘E)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4.5" width="8" height="15" rx="1.5"/><circle cx="16" cy="8" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/><path d="M14.2 9.8 l2.6 5"/></svg><span>Workspace</span></button>
     <button id="btnNotes" class="icon" title="Highlights and notes (⌘M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4v13H6z"/><path d="M9 11h7M9 14.5h7M9 18h4"/></svg></button>
     <button id="btnSave" class="accent" title="Write highlights and notes into the PDF (⌘S)" disabled>Save</button>
@@ -58,6 +59,7 @@
   <button id="btnZoomIn" class="icon">+</button></div>
   <button id="btnRotate">Rotate pages <kbd>R</kbd></button>
   <button id="btnNight">Dark mode <kbd>⇧⌘D</kbd></button>
+  <button id="btnMargin">Comments in the margin <span id="marginState" class="muted small"></span></button>
   <div class="msep"></div>
   <div class="mlabel">Notes repository</div>
   <button id="btnRepo" title="Where your highlights and notes are synced as Markdown (Obsidian, Logseq or any folder)">Repository</button>
@@ -86,6 +88,9 @@
 
   <section id="viewerWrap">
     <div id="viewerContainer" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
+    <div id="marginCol" class="hidden"></div>
+    <div id="foldView" class="hidden"><div id="foldBar"><b>Collapsed</b><span id="foldInfo" class="muted small"></span><span class="grow"></span><button id="foldAll" title="Show every page again">Expand all</button></div><div id="foldScroll"><div id="foldCol"></div></div></div>
+    <div id="foldHint" class="hidden"></div>
     <div id="welcome">
       <h1>Lex Reader</h1>
       <p class="muted">Open a PDF from the Files app (Google Drive, iCloud Drive, On My iPhone).</p>
@@ -105,6 +110,7 @@
       <b id="wsTitle">Workspace</b><span id="wsSub" class="muted small"></span>
       <span class="grow"></span>
       <div id="wsModes" class="segs"><button data-mode="canvas" class="on">Canvas</button><button data-mode="outline">Outline</button><button data-mode="map">Mind map</button></div>
+      <button id="wsAddHead" title="Heading text on the canvas">+ Heading</button>
       <button id="wsAddNote" title="New note card (or double-tap the canvas)">+ Note</button>
       <button id="wsFit" title="Show all cards">Fit</button>
       <span id="wsZoom" class="muted small">100%</span>
@@ -112,7 +118,7 @@
     <div id="wsCanvas">
       <div id="wsPlane"><div id="wsGroups"></div><svg id="wsEdges" width="1" height="1"></svg><div id="wsCards"></div></div>
       <div id="wsEmpty"><b>Your workspace</b><p>Select text in the PDF and tap <b>Excerpt</b>, or drag it here, to pull it out as a card that stays linked to its page.</p>
-        <p>Double-tap the canvas for a note. Drop a card on another to group them. Drag the dot on a card's edge onto another card to connect them.</p></div>
+        <p>Double-tap the canvas for a note. Drop a card on another to link them, or drag the dot on a card's edge to connect it. Tap a card to see the line to its page.</p></div>
       <div id="wsCardBar" class="hidden"></div>
     </div>
     <div id="wsOutline" class="hidden"></div>
@@ -137,6 +143,7 @@
     <div id="projectNotes" class="hidden"></div>
   </aside>
 </main>
+<svg id="lxLinks" aria-hidden="true"></svg>
 
 <footer id="status"><span id="statusText">Ready</span><span class="grow"></span><span id="saveState"></span></footer>
 
