@@ -10,6 +10,7 @@ export function setupLiquid(ctx) {
   const WS = () => ctx.WS();
   const container = $('#viewerContainer'), wrap = $('#viewerWrap'), svg = $('#lxLinks');
   const NS = 'http://www.w3.org/2000/svg';
+  const tap = matchMedia('(pointer: coarse)').matches ? 'tap' : 'click', Tap = tap[0].toUpperCase() + tap.slice(1);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const groupOf = a => (a.group ? S.annots.filter(x => x.group === a.group) : [a]);
   const refit = () => { const v = viewer.currentScaleValue; if (S.doc && /auto|page/.test(String(v))) viewer.currentScaleValue = v; };
@@ -263,13 +264,13 @@ export function setupLiquid(ctx) {
     const sizes = await Promise.all(parts.filter(x => x.p).map(x => sizeOf(x.p)));
     let si = 0, html = '';
     for (const x of parts) {
-      if (x.fold) { html += `<div class="ffold" data-a="${x.fold[0]}" data-b="${x.fold[1]}" title="Tap to unfold"><span>${foldLabel(...x.fold)}</span></div>`; continue; }
+      if (x.fold) { html += `<div class="ffold" data-a="${x.fold[0]}" data-b="${x.fold[1]}" title="${Tap} to unfold"><span>${foldLabel(...x.fold)}</span></div>`; continue; }
       const s = sizes[si++], h = Math.max(4, Math.round((x.f1 - x.f0) * width * s.h / s.w));
       const edge = (x.f0 > 0.002 ? ' cutTop' : '') + (x.f1 < 0.998 ? ' cutBot' : '');
       html += `<div class="fstrip${edge}" data-p="${x.p}" data-f0="${x.f0}" data-f1="${x.f1}" style="width:${width}px;height:${h}px"><canvas style="width:${width}px;height:${h}px"></canvas>${x.f0 < 0.002 ? `<span class="fpg">p. ${x.p}</span>` : ''}</div>`;
     }
     fcol.innerHTML = html;
-    $('#foldInfo').textContent = folds.length ? `${folds.length} fold${folds.length === 1 ? '' : 's'} · tap a fold to open it, tap the text to read it in place` : '';
+    $('#foldInfo').textContent = folds.length ? `${folds.length} fold${folds.length === 1 ? '' : 's'} · ${tap} a fold to open it, ${tap} the text to read it in place` : '';
     F.io?.disconnect();
     F.io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && paintStrip(e.target)), { root: fscroll, rootMargin: '900px 0px' });
     fcol.querySelectorAll('.fstrip').forEach(el => F.io.observe(el));
@@ -322,7 +323,7 @@ export function setupLiquid(ctx) {
     F.folds = folds;
     await openFold(posAtView(midY), null);
     fscroll.scrollTop = 0;
-    ctx.status(`Collapsed to ${hs.length} highlight${hs.length === 1 ? '' : 's'}. Tap a fold to open it, or pinch outwards to expand.`);
+    ctx.status(`Collapsed to ${hs.length} highlight${hs.length === 1 ? '' : 's'}. ${Tap} a fold to open it${tap === 'tap' ? ', or pinch outwards to expand' : ''}.`);
   }
   $('#btnCollapse').onclick = () => (F.on ? closeFold(posAtFold(fscroll.getBoundingClientRect().top + 80), null) : collapseToHighlights());
   $('#foldAll').onclick = () => closeFold(posAtFold(fscroll.getBoundingClientRect().top + 80), null);
@@ -382,7 +383,27 @@ export function setupLiquid(ctx) {
   wrap.addEventListener('touchcancel', endPinch, { capture: true });
   // Safari's own pinch-zoom gestures: hold them back while a vertical pinch is folding
   for (const t of ['gesturestart', 'gesturechange', 'gestureend']) wrap.addEventListener(t, e => { if (fp?.vertical || F.on) { e.stopPropagation(); e.preventDefault(); } }, { capture: true, passive: false });
-  // with a mouse or trackpad: Ctrl/⌘ + Shift + wheel over a collapsed view opens all folds
+  // with a mouse: Alt + drag down the page folds away the part dragged over (the pinch's stand-in)
+  let ad = null;
+  wrap.addEventListener('pointerdown', e => {
+    if (!e.altKey || e.pointerType === 'touch' || !S.doc || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation(); getSelection().removeAllRanges();
+    ad = { y0: e.clientY, inFold: F.on }; wrap.setPointerCapture(e.pointerId);
+  }, { capture: true });
+  wrap.addEventListener('pointermove', e => {
+    if (!ad) return;
+    const top = Math.min(ad.y0, e.clientY), bot = Math.max(ad.y0, e.clientY), wr = wrap.getBoundingClientRect();
+    hint.classList.remove('hidden', 'open'); hint.style.top = (top - wr.top) + 'px'; hint.style.height = (bot - top) + 'px';
+    hint.innerHTML = '<span>Release to fold</span>';
+  }, { capture: true });
+  wrap.addEventListener('pointerup', e => {
+    if (!ad) return;
+    const a0 = ad.y0; ad = null; hint.classList.add('hidden');
+    const y0 = Math.min(a0, e.clientY), y1 = Math.max(a0, e.clientY); if (y1 - y0 < 24) return;
+    const a = F.on ? posAtFold(y0) : posAtView(y0), b = F.on ? posAtFold(y1) : posAtView(y1);
+    F.folds.push([a, b]); openFold(a, y0);
+  }, { capture: true });
+  // with a mouse or trackpad: Ctrl/⌘ + wheel up over a collapsed view opens all folds
   fscroll.addEventListener('wheel', e => { if ((e.ctrlKey || e.metaKey) && e.deltaY < 0) { e.preventDefault(); closeFold(posAtFold(e.clientY), e.clientY); } }, { passive: false });
 
   return {
