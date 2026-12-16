@@ -16,7 +16,7 @@ export function setupWorkspace(ctx) {
   const groupsEl = $('#wsGroups');
 
   // ---------- model ----------
-  const proj = () => S.project;
+  const proj = () => ctx.project();
   const wsData = () => { const p = proj(); if (!p) return null; p.workspace ||= {}; p.workspace.edges ||= []; p.workspace.groups ||= []; return p.workspace; };
   const cardNotes = () => (proj()?.notes || []).filter(n => n.card);
   const noteById = id => proj()?.notes.find(n => n.id === id);
@@ -25,22 +25,8 @@ export function setupWorkspace(ctx) {
   const cardFor = annotId => cardNotes().find(n => n.links?.some(l => l.annotation === annotId));
   function changed() { proj().updated = now(); ctx.saveProject(); }
 
-  // a workspace needs a project: make one for the open book the first time (LiquidText works the same way)
-  function ensureProject() {
-    if (S.project) {
-      if (S.path && !ctx.projDocOf(S.path)) { ctx.addDocs(S.project, [{ id: S.path, name: S.info.name }]); ctx.renderProjectBar(); changed(); }
-      return S.project;
-    }
-    if (!S.path) return null;
-    const p = { format: 'lex-project/1', id: newId(), name: S.info.name.replace(/\.pdf$/i, ''), created: now(), updated: now(),
-      folders: [], documents: [], notes: [], activeDoc: null, workspace: { edges: [] } };
-    ctx.addDocs(p, [{ id: S.path, name: S.info.name }]);
-    p.activeDoc = p.documents[0].id;
-    ctx.openProject(p, { open: false });
-    ctx.saveProject();
-    status(`Started a workspace for “${p.name}”. Add more PDFs to it from the project bar.`);
-    return p;
-  }
+  // a workspace needs a project with the open PDF in it; the app makes one named after the book if needed (LiquidText works the same way)
+  const ensureProject = () => ctx.ensureProject();
 
   // ---------- view ----------
   function applyView() {
@@ -247,13 +233,14 @@ export function setupWorkspace(ctx) {
     return [vx, vy];
   }
   // put a highlight on the canvas (at a screen point when it was dropped there); returns the card's note
-  function addExcerpt(a, at) {
+  async function addExcerpt(a, at) {
     if (!a) return null;
-    const p = ensureProject(); if (!p) return null;
+    const p = await ensureProject(); if (!p) return null;
     const existing = cardFor(a.id);
     if (existing) { if (!W.on) show(true); reveal(existing); select(existing.id); if (TREE.mode() !== 'canvas') TREE.select(existing.id); return existing; }
-    const d = ctx.projDocOf(S.path);
-    if (!W.on) show(true);
+    const d = ctx.currentDoc();
+    if (!d) return null;
+    if (!W.on) await show(true);
     const [x, y] = at ? toPlane(at[0], at[1]).map((v, i) => v - (i ? 20 : CARD_W / 2)) : freeSpot();
     const n = { id: newId(), text: '', color: a.color, created: now(), modified: now(),
       links: [{ doc: d.id, page: a.page, annotation: a.id, quote: (a.text || '').slice(0, 2000) }], card: { x: Math.round(x), y: Math.round(y), w: CARD_W } };
@@ -265,14 +252,14 @@ export function setupWorkspace(ctx) {
     return n;
   }
   function newNote(extra) {
-    const p = ensureProject(); if (!p) return null;
+    const p = proj(); if (!p) return null;
     const n = { id: newId(), text: '', color: S.color || COLORS[0], created: now(), modified: now(), links: [], ...extra };
     p.notes.push(n); changed(); ctx.notesChanged?.();
     return n;
   }
   const TREE = setupTree({ ...ctx, newNote: e => newNote(e), goToSource: n => goToSource(n), saveProject: ctx.saveProject });
   function addNoteAt(x, y) {
-    const p = ensureProject(); if (!p) { status('Open a PDF or a project first.'); return; }
+    const p = proj(); if (!p) { status('Open a PDF or a project first.'); return; }
     const n = { id: newId(), text: '', color: S.color || COLORS[0], created: now(), modified: now(), links: [], card: { x: Math.round(x), y: Math.round(y), w: CARD_W } };
     p.notes.push(n); changed(); render(); select(n.id); editCard(n);
   }
@@ -280,9 +267,9 @@ export function setupWorkspace(ctx) {
     const l = n.links?.[0]; if (!l) return;
     const d = docOf(l); const loc = d && ctx.locOf(d);
     if (!loc) { status('That PDF is not on this device yet.'); return; }
-    if (loc !== S.path) await ctx.openFile(loc, { page: l.page });
+    if (!ctx.samePath(loc, S.path)) await ctx.openFile(loc, { page: l.page });
     const a = l.annotation && S.annots.find(x => x.id === l.annotation);
-    if (a) setTimeout(() => ctx.goToAnnot(a), loc !== S.path ? 500 : 0); else if (l.page) ctx.viewer.currentPageNumber = l.page;
+    if (a) setTimeout(() => ctx.goToAnnot(a), 300); else if (l.page) ctx.viewer.currentPageNumber = l.page;
   }
 
   // ---------- drag a highlight or selection out of the PDF onto the canvas ----------
@@ -448,8 +435,8 @@ export function setupWorkspace(ctx) {
   });
   splitter.addEventListener('dblclick', () => { S.settings.wsSplit = 0.5; applySplit(); refitPdf(); ctx.api.settingsSet({ wsSplit: 0.5 }); });
 
-  function show(on) {
-    if (on && !S.project && !ensureProject()) { status('Open a PDF first: the workspace sits beside it.'); return; }
+  async function show(on) {
+    if (on && !proj() && !(await ensureProject())) { status('Open a PDF first: the workspace sits beside it.'); return; }
     W.on = on;
     document.body.classList.toggle('ws-on', on);
     $('#workspace').classList.toggle('hidden', !on); splitter.classList.toggle('hidden', !on);

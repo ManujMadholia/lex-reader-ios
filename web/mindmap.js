@@ -7,7 +7,7 @@ export function setupTree(ctx) {
   const outEl = $('#wsOutline'), mapEl = $('#wsMap'), mapPlane = $('#wsMapPlane'), mapLines = $('#wsMapLines'), mapNodes = $('#wsMapNodes'), bar = $('#wsTreeBar');
   const T = { mode: 'canvas', sel: null, editing: null, view: { x: 30, y: 30, z: 1 }, collapsed: new Set() };
 
-  const proj = () => S.project;
+  const proj = () => ctx.project();
   const notes = () => proj()?.notes || [];
   const byId = id => notes().find(n => n.id === id);
   const quoteOf = n => n.links?.find(l => l.quote)?.quote || n.quote || '';

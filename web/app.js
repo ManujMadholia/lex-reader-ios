@@ -1379,8 +1379,27 @@ function renderRecent() {
 const { setupWorkspace } = await import('./workspace.js');
 WS = setupWorkspace({
   S, $, esc, newId, now, status, COLORS, debounce, viewer, api, device: window.LEX_IOS ? 'ios' : 'windows',
-  saveProject, projDocOf, addDocs, openProject, renderProjectBar, openFile, goToAnnot, hidePop, showNotes, redrawAll,
-  locOf: d => d.locators?.[window.LEX_IOS ? 'ios' : 'windows'] || null,
+  saveProject, openFile, goToAnnot, hidePop, showNotes, redrawAll,
+  project: () => S.project,
+  currentDoc: () => S.path ? projDocOf(S.path) : null,
+  locOf: d => d.locators?.ios || null,
+  samePath: (a, b) => a === b,
+  // the open PDF must be in the open project; with no project, start one named after the book
+  ensureProject() {
+    if (S.project) {
+      if (S.path && !projDocOf(S.path)) { addDocs(S.project, [{ id: S.path, name: S.info.name }]); renderProjectBar(); saveProject(); }
+      return S.project;
+    }
+    if (!S.path) return null;
+    const p = { format: 'lex-project/1', id: newId(), name: S.info.name.replace(/\.pdf$/i, ''), created: now(), updated: now(),
+      folders: [], documents: [], notes: [], activeDoc: null, workspace: { edges: [] } };
+    addDocs(p, [{ id: S.path, name: S.info.name }]);
+    p.activeDoc = p.documents[0].id;
+    openProject(p, { open: false });
+    saveProject();
+    status(`Started a workspace for “${p.name}”. Add more PDFs to it from the project bar.`);
+    return p;
+  },
   notesChanged: () => { if (S.notesMode === 'project' && !$('#notesPanel').classList.contains('hidden')) renderProjectNotes(); },
 });
 const init = await api.init();
