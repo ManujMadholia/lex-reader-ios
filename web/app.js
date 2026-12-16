@@ -643,6 +643,8 @@ function cleanTerm(t) { return t.replace(/[“”‘’"'()[\]{}<>,.;:!?—–]+
 
 function showSelectionPop() {
   const sel = getSelection();
+  // auto-excerpt (MarginNote habit): every selection becomes a highlight and a card at once
+  if (S.settings.autoExcerpt && !sel.isCollapsed) { const a = createFromSelection(S.color); if (a) { WS.addExcerpt(a); status('Excerpted. Auto-excerpt is on (⋯ menu).'); } return; }
   const text = sel.toString().trim();
   if (!text) return;
   const rect = sel.getRangeAt(0).getBoundingClientRect();
@@ -1412,6 +1414,7 @@ function renderRecent() {
 // ---------------- workspace (split view with a canvas of excerpts and notes; see workspace.js) ----------------
 const { setupWorkspace } = await import('./workspace.js');
 WS = setupWorkspace({
+  savePath: n => n,
   bookTitle,
   onView: () => LX?.redraw(),
   S, $, esc, newId, now, status, COLORS, debounce, viewer, api, device: window.LEX_IOS ? 'ios' : 'windows',
@@ -1438,6 +1441,13 @@ WS = setupWorkspace({
   },
   notesChanged: () => { if (S.notesMode === 'project' && !$('#notesPanel').classList.contains('hidden')) renderProjectNotes(); },
 });
+// study switches in the ⋯ menu
+function studyMenu() {
+  $('#autoState').textContent = S.settings.autoExcerpt ? 'On' : 'Off';
+  $('#chapState').textContent = S.settings.chapterMap === false ? 'Off' : 'On';
+}
+$('#btnAutoExcerpt').onclick = () => { S.settings.autoExcerpt = !S.settings.autoExcerpt; api.settingsSet({ autoExcerpt: S.settings.autoExcerpt }); studyMenu(); status(S.settings.autoExcerpt ? 'Auto-excerpt on: selected text goes straight onto the workspace as a card.' : 'Auto-excerpt off.'); };
+$('#btnChapters').onclick = () => { S.settings.chapterMap = S.settings.chapterMap === false; api.settingsSet({ chapterMap: S.settings.chapterMap }); studyMenu(); status(S.settings.chapterMap ? 'New excerpts are filed under their chapter in the outline and mind map.' : 'New excerpts are no longer filed by chapter.'); };
 const { setupLiquid } = await import('./liquid.js');
 LX = setupLiquid({
   S, $, esc, viewer, api, status, WS: () => WS, createFromSelection, hidePop, showAnnotPop, pageViewOf, listed,
@@ -1452,7 +1462,7 @@ setDictStatus(init.dict, init.dictError);
 showSidebar(init.settings.sidebar === true || (init.settings.sidebar !== false && innerWidth >= 1100));
 showNotes(init.settings.notesPanel === true || (init.settings.notesPanel !== false && innerWidth >= 1300));
 if (init.settings.night) setNight(true);
-renderRecent();
+renderRecent(); studyMenu();
 renderNotes();
 $('#welcomeBooks').onclick = () => (S.settings.books ? browseBooks('') : setBooksFolder());
 $('#welcomeBooks').textContent = S.settings.books ? 'Books folder: ' + S.settings.books.name : 'Set a books folder…';

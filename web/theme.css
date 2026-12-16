@@ -322,3 +322,32 @@ body.ws-touch #wsCardBar button { min-height: 40px; }
 #wsBar::-webkit-scrollbar { display: none; }
 #wsCardBar { flex-wrap: wrap; max-width: calc(100% - 12px); white-space: normal; }
 .mnode .mpg { margin-top: 4px; font-size: 11px; font-weight: 600; color: var(--accent); }
+
+/* ---------- 0.8: MarginNote-style study ---------- */
+.tag { display: inline-block; background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 0 6px; font-size: .9em; font-weight: 600; }
+.wcard.dim, .mnode.dim, .orow.dim { opacity: .28; }
+.wrev { position: absolute; right: 10px; top: 8px; font-size: 13px; color: var(--accent); font-weight: 700; }
+.mnode.mchap { background: color-mix(in srgb, var(--accent) 10%, var(--card)); border-left-color: var(--accent); font-weight: 600; }
+.orow.ochap .ot { font-weight: 700; font-size: 15px; }
+#wsTag { height: 30px; font-size: 13px; max-width: 140px; }
+.rbadge { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; padding: 0 5px; margin-left: 4px; }
+#wsReview { flex: 1; overflow: auto; background: var(--canvas); padding: 0 0 40px; }
+.rhead { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; }
+.rcard { max-width: 640px; margin: 28px auto 0; background: var(--card); border: 1px solid var(--line); border-top: 5px solid var(--c); border-radius: 16px; padding: 18px 22px 22px;
+  box-shadow: 0 2px 6px rgba(40, 35, 20, .08), 0 10px 30px rgba(40, 35, 20, .08); animation: cardIn .35s cubic-bezier(.34, 1.4, .64, 1); }
+.rsrc { font-size: 12px; color: var(--muted); min-height: 16px; }
+.rsrc a { color: var(--accent); font-weight: 600; cursor: pointer; }
+.rfront { margin-top: 10px; }
+.rq { font-size: 19px; line-height: 1.45; font-weight: 500; white-space: pre-wrap; }
+.rquote { font-family: Georgia, "Times New Roman", serif; font-size: 17px; line-height: 1.6; color: var(--quote); }
+.rquote mark { background: color-mix(in srgb, var(--c) 70%, transparent); color: inherit; border-radius: 3px; padding: 0 2px; }
+.cloze { display: inline-block; min-width: 3.5em; text-align: center; border-bottom: 2px solid var(--accent); color: var(--accent); }
+.rsep { height: 1px; background: var(--line); margin: 16px 0; }
+.rback { animation: popIn .25s ease-out; }
+.rkids { margin: 0; padding-left: 20px; line-height: 1.6; }
+.rbtns { display: flex; justify-content: center; gap: 10px; margin: 18px auto 0; max-width: 640px; flex-wrap: wrap; }
+.rshow { min-width: 220px; min-height: 44px; font-size: 15px; }
+.rshow kbd { background: rgba(255, 255, 255, .25); color: #fff; margin-left: 6px; }
+.rg { display: flex; flex-direction: column; align-items: center; min-width: 110px; min-height: 52px; border: 1px solid var(--line); background: var(--card); }
+.rg span { font-size: 11.5px; color: var(--muted); }
+.rg.g0 b { color: var(--danger); } .rg.g1 b { color: #b7791f; } .rg.g2 b { color: #2e9d57; } .rg.g3 b { color: var(--accent); }

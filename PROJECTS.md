@@ -59,3 +59,9 @@ The split-view canvas beside the PDF (LiquidText / MarginNote style) is stored i
 - Per book: `Reading Notes/<book>.md` (unchanged).
 - Per project: `Reading Notes/<Project name>.md` — project notes, then each document's highlights grouped by document, between the
   usual `lex-reader:start` / `lex-reader:end` markers.
+
+## Study (iPad 0.8.0 / Windows 0.6.0)
+- Review deck: a note in the deck has `"review": { "due": "<ISO time>", "ivl": <days>, "ease": 2.5, "reps": 0, "lapses": 0 }` (SM-2 style).
+- Chapters: a note with `"chapter": { "doc", "title", "page" }` stands for a chapter of a PDF's table of contents (outline and map only, no card).
+  An excerpt filed under one has `links[0].chapter = "<chapter note id>"`; its tree parent comes from that unless it has `tree` or a canvas link.
+- Tags: `#word` in a note's text. Settings: `autoExcerpt`, `chapterMap` (false = don't file by chapter).

@@ -26,6 +26,8 @@ export function setupTree(ctx) {
       const linked = edges.map(e => e.to === n.id ? e.from : e.from === n.id ? e.to : null).map(byId).filter(x => x?.card && older(x, n));
       if (linked.length) cand = linked.sort((a, b) => (older(a, b) ? -1 : 1))[0];
       if (!cand && n.card.g) { const head = ns.filter(x => x.card?.g === n.card.g).sort((a, b) => (older(a, b) ? -1 : 1))[0]; if (head && head !== n) cand = head; }
+      // else the chapter of the book it came from (MarginNote's map by table of contents)
+      if (!cand && n.links?.[0]?.chapter) { const c = byId(n.links[0].chapter); if (c && c !== n) cand = c; }
       pm.set(n.id, cand && !upHits(cand.id, n.id) ? cand.id : null);
     }
   }
@@ -58,6 +60,8 @@ export function setupTree(ctx) {
     const q = quoteOf(n), t = n.text || '';
     return { q, t };
   }
+  const fmt = t => ctx.fmtText ? ctx.fmtText(t) : esc(t);
+  const dim = n => (ctx.tagMatch && !ctx.tagMatch(n) ? ' dim' : '');
   const srcOf = n => { const l = n.links?.[0]; if (!l) return ''; const d = proj()?.documents.find(x => x.id === l.doc); return (proj().documents.length <= 1 && l.page) ? `p. ${l.page}` : `${esc(d ? ctx.bookTitle(d.name) : 'PDF')}${l.page ? ` · p. ${l.page}` : ''}`; };
 
   // ---------- outline ----------
@@ -69,9 +73,9 @@ export function setupTree(ctx) {
     walk(null, 0);
     outEl.innerHTML = rows.length ? `<div class="olist">${rows.map(([n, d]) => {
       const { q, t } = label(n), has = kids(n.id).length;
-      return `<div class="orow${T.sel === n.id ? ' sel' : ''}" data-id="${n.id}" style="--d:${d};--c:${n.color || COLORS[0]}">
+      return `<div class="orow${T.sel === n.id ? ' sel' : ''}${dim(n)}${n.chapter ? ' ochap' : ''}" data-id="${n.id}" style="--d:${d};--c:${n.color || COLORS[0]}">
         <span class="otw">${has ? (T.collapsed.has(n.id) ? '▸' : '▾') : '•'}</span>
-        <div class="obody">${q ? `<div class="oq">${esc(q)}</div>` : ''}${t || !q ? `<div class="ot${t ? '' : ' empty'}">${t ? esc(t) : 'Empty note'}</div>` : ''}
+        <div class="obody">${q ? `<div class="oq">${esc(q)}</div>` : ''}${t || !q ? `<div class="ot${t ? '' : ' empty'}">${t ? fmt(t) : 'Empty note'}</div>` : ''}
         ${n.links?.[0] ? `<div class="osrc">${srcOf(n)}</div>` : ''}</div></div>`;
     }).join('')}</div>` : `<div class="tEmpty"><b>Outline</b><p>Every excerpt and note in this project appears here. Select one, then use the arrows to nest it under the card above.</p></div>`;
   }
@@ -81,7 +85,7 @@ export function setupTree(ctx) {
     if (e.target.closest('.otw') && kids(n.id).length) { T.collapsed.has(n.id) ? T.collapsed.delete(n.id) : T.collapsed.add(n.id); render(); return; }
     if (e.target.closest('.osrc')) { ctx.goToSource(n); }
     if (T.sel === n.id && e.target.closest('.ot, .oq')) { edit(n); return; }
-    select(n.id);
+    select(n.id); ctx.peek?.(n);
   });
 
   // ---------- mind map ----------
@@ -96,8 +100,8 @@ export function setupTree(ctx) {
     const title = ctx.bookTitle(p.name);
     mapNodes.innerHTML = `<div class="mnode mroot" data-id="" style="width:${NW}px" title="${esc(p.name)}">${esc(title.length > 90 ? title.slice(0, 88) + '…' : title)}</div>` + list.map(([n]) => {
       const { q, t } = label(n), k = kids(n.id).length;
-      return `<div class="mnode${T.sel === n.id ? ' sel' : ''}${q ? ' mq' : ''}" data-id="${n.id}" style="width:${NW}px;--c:${n.color || COLORS[0]}">
-        ${t ? `<div class="mt">${esc(t)}</div>` : ''}${q ? `<div class="mquote">${esc(q)}</div>` : ''}${!t && !q ? '<div class="mt empty">Empty note</div>' : ''}${n.links?.[0]?.page ? `<div class="mpg">p. ${n.links[0].page}</div>` : ''}
+      return `<div class="mnode${T.sel === n.id ? ' sel' : ''}${q ? ' mq' : ''}${dim(n)}${n.chapter ? ' mchap' : ''}" data-id="${n.id}" style="width:${NW}px;--c:${n.color || COLORS[0]}">
+        ${t ? `<div class="mt">${fmt(t)}</div>` : ''}${q ? `<div class="mquote">${esc(q)}</div>` : ''}${!t && !q ? '<div class="mt empty">Empty note</div>' : ''}${n.links?.[0]?.page ? `<div class="mpg">p. ${n.links[0].page}</div>` : ''}
         ${k && T.collapsed.has(n.id) ? `<span class="mcount">+${k}</span>` : ''}</div>`;
     }).join('');
     const h = {}; mapNodes.querySelectorAll('.mnode').forEach(el => { h[el.dataset.id] = el.offsetHeight; });
@@ -169,7 +173,7 @@ export function setupTree(ctx) {
     if (cur.kind === 'pan') { if (!cur.moved) select(null); return; }
     const over = cur.moved && document.elementFromPoint(e.clientX, e.clientY)?.closest('.mnode');
     cur.el.style.pointerEvents = '';
-    if (!cur.moved) { select(cur.id); return; }
+    if (!cur.moved) { select(cur.id); ctx.peek?.(byId(cur.id)); return; }
     mapNodes.querySelectorAll('.mnode.target').forEach(x => x.classList.remove('target'));
     const n = byId(cur.id);
     if (over && over !== cur.el) {
@@ -200,7 +204,7 @@ export function setupTree(ctx) {
     const pid = parentOf(n), sib = kids(pid), i = sib.indexOf(n);
     bar.innerHTML = `<button data-t="out" title="Move out one level" ${pid ? '' : 'disabled'}>←</button><button data-t="in" title="Nest under the card above" ${i > 0 ? '' : 'disabled'}>→</button>
       <button data-t="up" title="Move up" ${i > 0 ? '' : 'disabled'}>↑</button><button data-t="down" title="Move down" ${i < sib.length - 1 ? '' : 'disabled'}>↓</button>
-      <button data-t="child">+ Child</button><button data-t="edit">Edit</button>${n.links?.[0] ? '<button data-t="go">Go to page</button>' : ''}`;
+      <button data-t="child">+ Child</button><button data-t="edit">Edit</button><button data-t="review" title="${n.review ? 'Take it out of the review deck' : 'Add it to the review deck'}">${n.review ? '✓ In review' : '+ Review'}</button>${n.links?.[0] ? '<button data-t="go">Go to page</button>' : ''}`;
     bar.classList.remove('hidden');
     // docked at the bottom of the workspace, so it never covers the cards
     const w = $('#workspace').getBoundingClientRect();
@@ -216,6 +220,7 @@ export function setupTree(ctx) {
     if (b === 'down') moveTo(n, pid, i + 1);
     if (b === 'child') { const c = ctx.newNote({ tree: { parent: n.id, o: kids(n.id).length } }); T.collapsed.delete(n.id); T.sel = c.id; render(); edit(c); return; }
     if (b === 'edit') { edit(n); return; }
+    if (b === 'review') { ctx.toggleReview(n); placeBar(); return; }
     if (b === 'go') { ctx.goToSource(n); return; }
     render();
   });

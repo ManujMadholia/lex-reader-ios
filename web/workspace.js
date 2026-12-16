@@ -4,6 +4,7 @@
 // Shared by the Windows and iPad apps: everything platform-specific comes in through ctx.
 
 import { setupTree } from './mindmap.js';
+import { setupReview } from './review.js';
 const CARD_W = 260;
 const GPAD = 18, GHEAD = 30; // group frame padding and title height
 const ZMIN = 0.2, ZMAX = 2.5;
@@ -25,6 +26,63 @@ export function setupWorkspace(ctx) {
   const linkedTo = id => (wsData()?.edges || []).map(e => e.from === id ? e.to : e.to === id ? e.from : null).filter(Boolean).map(noteById).filter(x => x?.card);
   const cardFor = annotId => cardNotes().find(n => n.links?.some(l => l.annotation === annotId));
   function changed() { proj().updated = now(); ctx.saveProject(); }
+
+  // ---------- #tags (MarginNote habit): written in a card's text, shown as chips, used to filter ----------
+  const TAG = /(^|\s)#([\p{L}\p{N}_\-\/]+)/gu;
+  const tagsOf = n => [...(n.text || '').matchAll(TAG)].map(m => m[2].toLowerCase());
+  const fmtText = t => esc(t).replace(TAG, '$1<span class="tag">#$2</span>');
+  const tagMatch = n => !W.tag || tagsOf(n).includes(W.tag);
+  function renderTagPick() {
+    const sel = $('#wsTag'); if (!sel) return;
+    const all = [...new Set((proj()?.notes || []).flatMap(tagsOf))].sort();
+    if (W.tag && !all.includes(W.tag)) W.tag = null;
+    sel.classList.toggle('hidden', !all.length);
+    sel.innerHTML = `<option value="">All tags</option>` + all.map(t => `<option value="${esc(t)}"${t === W.tag ? ' selected' : ''}>#${esc(t)}</option>`).join('');
+  }
+
+  // ---------- tapping a card, node or row shows its passage when that PDF is open (MarginNote / LiquidText habit) ----------
+  function peek(n) {
+    const l = n?.links?.[0]; if (!l?.annotation) return;
+    const d = docOf(l), loc = d && ctx.locOf(d);
+    if (!loc || !ctx.samePath(loc, S.path)) return;
+    const a = S.annots.find(x => x.id === l.annotation); if (!a) return;
+    const el = document.querySelector(`.hl[data-id="${a.id}"]`), vr = $('#viewerContainer').getBoundingClientRect();
+    const r = el?.getBoundingClientRect();
+    if (r && r.top > vr.top + 20 && r.bottom < vr.bottom - 20) { document.querySelectorAll(`.hl[data-id="${a.id}"]`).forEach(h => { h.classList.remove('flash'); void h.offsetWidth; h.classList.add('flash'); }); return; }
+    ctx.goToAnnot(a);
+  }
+
+  // ---------- chapters: the PDF's table of contents, so excerpts file under their chapter in the outline and map ----------
+  const chap = { doc: null, list: null };
+  async function chapterList() {
+    if (chap.doc === S.doc) return chap.list;
+    chap.doc = S.doc; chap.list = [];
+    try {
+      let items = (await S.doc.getOutline()) || [];
+      // a book whose contents has one or two top entries ("Front matter", "Body") is read one level down
+      if (items.length < 3 && items.some(i => (i.items || []).length >= 3)) items = items.flatMap(i => i.items || []);
+      for (const it of items) {
+        try {
+          let dest = it.dest; if (typeof dest === 'string') dest = await S.doc.getDestination(dest);
+          if (!Array.isArray(dest)) continue;
+          const idx = typeof dest[0] === 'object' ? await S.doc.getPageIndex(dest[0]) : dest[0];
+          if (Number.isInteger(idx)) chap.list.push({ title: (it.title || '').replace(/\s+/g, ' ').trim(), page: idx + 1 });
+        } catch {}
+      }
+      chap.list.sort((a, b) => a.page - b.page);
+    } catch {}
+    return chap.list;
+  }
+  async function chapterNoteFor(d, page) {
+    if (S.settings.chapterMap === false) return null;
+    const list = await chapterList(); const c = list.filter(x => x.page <= page).pop(); if (!c || !c.title) return null;
+    const p = proj(); let n = p.notes.find(x => x.chapter && x.chapter.doc === d.id && x.chapter.title === c.title);
+    if (!n) {
+      n = { id: newId(), text: c.title, color: '#c5cae9', created: now(), modified: now(), links: [{ doc: d.id, page: c.page }], chapter: { doc: d.id, title: c.title, page: c.page }, tree: { parent: null, o: c.page } };
+      p.notes.push(n);
+    }
+    return n;
+  }
 
   // a workspace needs a project with the open PDF in it; the app makes one named after the book if needed (LiquidText works the same way)
   const ensureProject = () => ctx.ensureProject();
@@ -70,9 +128,9 @@ export function setupWorkspace(ctx) {
     const l = n.links?.[0], d = docOf(l), q = quoteOf(n);
     const one = (proj()?.documents.length || 0) <= 1, name = d ? ctx.bookTitle(d.name) : 'PDF';
     const src = l ? `<div class="wsrc" title="${esc(d ? d.name : '')} · go to the page">${one && l.page ? `p. ${l.page}` : esc(name) + (l.page ? ` · p. ${l.page}` : '')}</div>` : '';
-    return `<div class="wcard${q ? ' excerpt' : ' memo'}${W.sel === n.id ? ' sel' : ''}${W.born === n.id ? ' born' : ''}${W.docked === n.id ? ' docked' : ''}" data-id="${n.id}" style="left:${n.card.x}px;top:${n.card.y}px;width:${n.card.w || CARD_W}px;--c:${n.color || COLORS[0]}">
+    return `<div class="wcard${q ? ' excerpt' : ' memo'}${tagMatch(n) ? '' : ' dim'}${W.sel === n.id ? ' sel' : ''}${W.born === n.id ? ' born' : ''}${W.docked === n.id ? ' docked' : ''}" data-id="${n.id}" style="left:${n.card.x}px;top:${n.card.y}px;width:${n.card.w || CARD_W}px;--c:${n.color || COLORS[0]}">
       ${src}${q ? `<div class="wquote">${esc(q)}</div>` : ''}
-      <div class="wtext${n.text ? '' : ' empty'}">${n.text ? esc(n.text) : (q ? 'Add a comment…' : 'Write a note…')}</div>
+      <div class="wtext${n.text ? '' : ' empty'}">${n.text ? fmtText(n.text) : (q ? 'Add a comment…' : 'Write a note…')}</div>${n.review ? '<span class="wrev" title="In the review deck">↻</span>' : ''}
       <span class="wport" title="Drag onto another card to connect"></span></div>`;
   }
   function render() {
@@ -82,6 +140,7 @@ export function setupWorkspace(ctx) {
     $('#wsTitle').textContent = proj() ? ctx.bookTitle(proj().name) : 'Workspace'; $('#wsTitle').title = proj()?.name || '';
     $('#wsSub').textContent = proj() ? `${ns.length} card${ns.length === 1 ? '' : 's'} · ${proj().documents.length} PDF${proj().documents.length === 1 ? '' : 's'}` : '';
     $('#wsEmpty').classList.toggle('hidden', ns.length > 0);
+    renderTagPick(); REV.badge();
     cardsEl.innerHTML = ns.map(cardHtml).join('');
     W.born = W.docked = null;
     drawEdges();
@@ -179,7 +238,7 @@ export function setupWorkspace(ctx) {
     if (!el || W.editing) return bar.classList.add('hidden');
     const l = n.links?.[0];
     bar.innerHTML = COLORS.map(c => `<span class="swatch${c === n.color ? ' sel' : ''}" data-color="${c}" style="background:${c}"></span>`).join('') +
-      (l ? '<button data-b="go">Go to page</button>' : '') + '<button data-b="edit">Edit</button>' +
+      (l ? '<button data-b="go">Go to page</button>' : '') + '<button data-b="edit">Edit</button>' + `<button data-b="review" title="${n.review ? 'Take it out of the review deck' : 'Add it to the review deck'}">${n.review ? '✓ Review' : '+ Review'}</button>` +
       (!n.card.g && linkedTo(n.id).length ? '<button data-b="group" title="Put this card and the cards linked to it in a frame">Group</button>' : '') + '<button data-b="del" class="danger">Delete</button>';
     bar.classList.remove('hidden');
     const x = n.card.x * W.view.z + W.view.x, y = n.card.y * W.view.z + W.view.y;
@@ -199,6 +258,7 @@ export function setupWorkspace(ctx) {
     if (sw) { n.color = sw.dataset.color; n.modified = now(); changed(); render(); return; }
     const b = e.target.dataset.b;
     if (b === 'go') goToSource(n);
+    if (b === 'review') { toggleReview(n); render(); return; }
     if (b === 'group') {
       const ws = wsData(), gr = { id: newId(), title: 'Group', created: now() }; ws.groups.push(gr);
       [n, ...linkedTo(n.id)].forEach(x => { if (!x.card.g) x.card.g = gr.id; }); tidyGroups(); changed(); render(); return;
@@ -262,6 +322,7 @@ export function setupWorkspace(ctx) {
       links: [{ doc: d.id, page: a.page, annotation: a.id, quote: (a.text || '').slice(0, 2000) }], card: { x: Math.round(x), y: Math.round(y), w: CARD_W } };
     const parent = TREE.parentForNew();
     if (parent) n.tree = { parent, o: p.notes.filter(x => x.tree?.parent === parent).length };
+    else { const c = await chapterNoteFor(d, a.page); if (c) n.links[0].chapter = c.id; }
     p.notes.push(n); changed(); W.born = n.id; render(); select(n.id); reveal(n, false);
     if (TREE.mode() !== 'canvas') TREE.select(n.id);
     ctx.redrawAll(); ctx.notesChanged?.();
@@ -273,7 +334,9 @@ export function setupWorkspace(ctx) {
     p.notes.push(n); changed(); ctx.notesChanged?.();
     return n;
   }
-  const TREE = setupTree({ ...ctx, newNote: e => newNote(e), goToSource: n => goToSource(n), saveProject: ctx.saveProject });
+  function toggleReview(n) { if (n.review) delete n.review; else n.review = { due: now(), ivl: 0, ease: 2.5, reps: 0, lapses: 0 }; n.modified = now(); changed(); REV.badge(); }
+  const TREE = setupTree({ ...ctx, newNote: e => newNote(e), goToSource: n => goToSource(n), saveProject: ctx.saveProject, peek, fmtText, tagMatch, toggleReview });
+  const REV = setupReview({ ...ctx, goToSource: n => goToSource(n), changed, fmtText, tagsOf });
   function addNoteAt(x, y, kind) {
     const p = proj(); if (!p) { status('Open a PDF or a project first.'); return; }
     const n = { id: newId(), text: '', color: S.color || COLORS[0], created: now(), modified: now(), links: [], card: { x: Math.round(x), y: Math.round(y), w: kind === 'heading' ? 420 : CARD_W } };
@@ -410,7 +473,7 @@ export function setupWorkspace(ctx) {
       if (cur.moved) { W.dragging = null; cur.el.style.pointerEvents = 'none'; dropInto(cur.n, e); cur.el.style.pointerEvents = ''; tidyGroups(); cur.n.modified = now(); changed(); render(); return; }
       if (cur.onSrc) { goToSource(cur.n); select(cur.n.id); return; }
       if (cur.onText && W.sel === cur.n.id) { editCard(cur.n); return; }
-      select(cur.n.id);
+      select(cur.n.id); peek(cur.n);
       return;
     }
     if (cur.kind === 'link') {
@@ -469,14 +532,17 @@ export function setupWorkspace(ctx) {
   $('#btnWorkspace').onclick = () => show(!W.on);
   $('#wsFit').onclick = () => (TREE.mode() === 'map' ? TREE.fit() : fitAll());
   function setMode(m) {
-    TREE.setMode(m);
+    TREE.setMode(m === 'review' ? 'canvas' : m); REV.show(m === 'review');
     canvas.classList.toggle('hidden', m !== 'canvas');
     document.querySelectorAll('#wsModes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
-    $('#wsFit').classList.toggle('hidden', m === 'outline');
+    $('#wsFit').classList.toggle('hidden', m === 'outline' || m === 'review');
+    $('#wsAddNote').classList.toggle('hidden', m === 'review'); $('#wsAddHead').classList.toggle('hidden', m === 'review');
     $('#wsZoom').classList.toggle('hidden', m !== 'canvas');
     ctx.api.settingsSet({ wsMode: m }); S.settings.wsMode = m;
     if (m === 'canvas') render();
+    if (m === 'review') canvas.classList.add('hidden');
   }
+  $('#wsTag').onchange = e => { W.tag = e.target.value || null; render(); TREE.render(); };
   document.querySelectorAll('#wsModes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
   $('#wsAddHead').onclick = () => {
     // a heading goes above the cards in view (or at the top of an empty view)
