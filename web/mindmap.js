@@ -224,6 +224,17 @@ export function setupTree(ctx) {
     render, fit, mode: () => T.mode,
     // MarginNote habit: a new excerpt goes under the selected card
     parentForNew: () => (T.mode !== 'canvas' && T.sel && byId(T.sel)) ? T.sel : null,
-    select(id) { T.sel = id; if (id) { for (let p = parentOf(byId(id)); p; p = parentOf(byId(p))) T.collapsed.delete(p); } render(); },
+    select(id) {
+      T.sel = id; if (id) { for (let p = parentOf(byId(id)); p; p = parentOf(byId(p))) T.collapsed.delete(p); }
+      render();
+      // keep the selected node in view
+      const host = T.mode === 'outline' ? outEl : T.mode === 'map' ? mapEl : null;
+      const el = host && id && host.querySelector(`[data-id="${id}"]`); if (!el) return;
+      if (T.mode === 'outline') { el.scrollIntoView({ block: 'nearest' }); return; }
+      const r = el.getBoundingClientRect(), m = mapEl.getBoundingClientRect();
+      if (r.left < m.left + 10 || r.right > m.right - 10 || r.top < m.top + 10 || r.bottom > m.bottom - 70) {
+        T.view.x += (m.left + m.width / 2) - (r.left + r.width / 2); T.view.y += (m.top + m.height / 2) - (r.top + r.height / 2); applyView();
+      }
+    },
   };
 }

@@ -109,6 +109,9 @@ body.night #viewerContainer { background: var(--page-bg); }
 #workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--canvas); position: relative; }
 #wsBar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
 #wsBar #wsSub { margin-left: 2px; }
+#wsBar > * { flex-shrink: 0; }
+#wsBar #wsTitle, #wsBar #wsSub { flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#wsBar #wsAddNote, #wsBar #wsFit { white-space: nowrap; }
 #wsCanvas { flex: 1; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
   background-color: var(--canvas); background-image: radial-gradient(var(--dot) 1.1px, transparent 1.3px); }
 #wsCanvas.dropping { box-shadow: inset 0 0 0 3px var(--accent); }
