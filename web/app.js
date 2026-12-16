@@ -412,8 +412,27 @@ function updateDirty() {
   api.setDirty(d);
   document.title = (S.info ? (d ? '• ' : '') + S.info.name + ' — ' : '') + 'Lex Reader';
 }
+// "The art of statistics _ how to learn from data -- David Spiegelhalter -- … -- isbn13 … -- Anna's Archive.pdf"
+// → "The art of statistics: how to learn from data". The full file name stays in tooltips.
+function bookTitle(name) {
+  let t = String(name || '').replace(/\.pdf$/i, '');
+  t = t.split(/\s+--\s+/)[0].replace(/\s+_\s+/g, ': ').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t.length > 70) t = t.slice(0, 68).replace(/\s+\S*$/, '') + '…';
+  return t ? t[0].toUpperCase() + t.slice(1) : String(name || '');
+}
+// a selection that starts or ends inside a word grows to take the whole word (finger selections on iPad are rough)
+const WORDCH = /[\p{L}\p{N}'’\-]/u;
+function snapToWords(sel) {
+  if (!sel.rangeCount || sel.isCollapsed) return;
+  const r = sel.getRangeAt(0).cloneRange();
+  const sc = r.startContainer, ec = r.endContainer;
+  if (sc.nodeType === 3) { let o = r.startOffset; const t = sc.data; while (o > 0 && WORDCH.test(t[o - 1]) && WORDCH.test(t[o] || ' ')) o--; r.setStart(sc, o); }
+  if (ec.nodeType === 3) { let o = r.endOffset; const t = ec.data; while (o < t.length && WORDCH.test(t[o]) && o > 0 && WORDCH.test(t[o - 1])) o++; r.setEnd(ec, o); }
+  sel.removeAllRanges(); sel.addRange(r);
+}
 function createFromSelection(color, withNote) {
   const sel = getSelection();
+  snapToWords(sel);
   const parts = selectionToPageRects(sel);
   if (!parts.length) return null;
   const text = sel.toString().replace(/\s+/g, ' ').trim();
@@ -986,8 +1005,8 @@ function renderColorPick() {
 }
 function setNight(on) { document.body.classList.toggle('night', on); $('#btnNight').classList.toggle('on', on); api.settingsSet({ night: on }); }
 function updateTitle() {
-  $('#docName').textContent = S.info ? S.info.name.replace(/\.pdf$/i, '') : 'Lex Reader';
-  $('#docProj').textContent = S.project && S.project.name !== $('#docName').textContent ? S.project.name : '';
+  $('#docName').textContent = S.info ? bookTitle(S.info.name) : 'Lex Reader'; $('#docName').title = S.info?.name || '';
+  $('#docProj').textContent = S.project && bookTitle(S.project.name) !== $('#docName').textContent ? bookTitle(S.project.name) : '';
 }
 // the ⋯ menu: secondary commands (dictionary, zoom, rotate, dark mode, notes repository)
 function showMenu(on) {
@@ -1201,7 +1220,7 @@ async function projectsDialog() {
     files = await api.pickPdfFiles(); if (!files.length) return;
   }
   const p = {
-    format: 'lex-project/1', id: newId(), name: r.name || folderName || files[0].name.replace(/\.pdf$/i, ''), created: now(), updated: now(),
+    format: 'lex-project/1', id: newId(), name: r.name || folderName || bookTitle(files[0].name), created: now(), updated: now(),
     folders, documents: files.map(f => docEntry(f, where ? f.rel : null)), notes: [], activeDoc: null,
   };
   if (where) p._where = where;
@@ -1231,7 +1250,7 @@ function renderProjectBar() {
   const inProj = !!projDocOf(S.path);
   bar.innerHTML = `<b title="Project">▣ ${esc(p.name)}</b>` + p.documents.map(d => {
     const ok = !!d.locators?.ios;
-    return `<button class="pchip${d.locators?.ios === S.path ? ' on' : ''}${ok ? '' : ' missing'}" data-id="${d.id}" title="${ok ? esc(d.name) : 'Not on this iPad yet: tap to find it'}">${esc(d.name.replace(/\.pdf$/i, ''))}</button>`;
+    return `<button class="pchip${d.locators?.ios === S.path ? ' on' : ''}${ok ? '' : ' missing'}" data-id="${d.id}" title="${ok ? esc(d.name) : 'Not on this iPad yet: tap to find it'}">${esc(bookTitle(d.name))}</button>`;
   }).join('') + `<button class="pchip add" data-add="1">Add PDFs…</button><button class="pchip add" data-folder="1">Add folder…</button>${S.path && !inProj ? '<button class="pchip add" data-this="1">Add this PDF</button>' : ''}`;
   bar.querySelectorAll('.pchip').forEach(b => b.onclick = async () => {
     if (b.dataset.add) { const files = await api.pickPdfFiles(); files.forEach(f => { if (!projDocOf(f.id)) p.documents.push(docEntry(f)); }); saveProject(); renderProjectBar(); if (files[0]) openFile(files[0].id); return; }
@@ -1313,7 +1332,7 @@ async function renderProjectNotes() {
   html += notes.map(n => {
     const l = n.links?.[0]; const d = l && p.documents.find(x => x.id === l.doc);
     return `<div class="ncard pnote" data-id="${n.id}" style="border-left-color:${n.color || '#90caf9'}">
-      ${l ? `<div class="plink" data-doc="${l.doc}" data-page="${l.page || ''}">${esc(d ? d.name.replace(/\.pdf$/i, '') : 'PDF')}${l.page ? ', p. ' + l.page : ''}${n.quote ? '' : ''}</div>` : ''}
+      ${l ? `<div class="plink" data-doc="${l.doc}" data-page="${l.page || ''}">${esc(d ? bookTitle(d.name) : 'PDF')}${l.page ? ', p. ' + l.page : ''}${n.quote ? '' : ''}</div>` : ''}
       ${noteQuote(n) ? `<div class="quote">${esc(noteQuote(n))}</div>` : ''}
       <div class="note${n.text ? '' : ' empty'}">${n.text ? esc(n.text) : 'Write the note…'}</div>
       <div class="meta"><span class="muted">${esc((n.modified || '').slice(0, 10))}</span><span class="grow"></span><button data-a="del">Delete</button></div></div>`;
@@ -1341,7 +1360,7 @@ async function renderProjectNotes() {
     else if (d.locators?.ios) { try { anns = (await api.notesRead(d.locators.ios)).data?.annotations || []; } catch {} }
     const seen = new Set();
     anns = anns.filter(a => listed(a) && (!a.group || (!seen.has(a.group) && seen.add(a.group)))).sort((a, b) => a.page - b.page);
-    if (anns.length) parts.push(`<div class="pdocHead">${esc(d.name.replace(/\.pdf$/i, ''))} <span class="muted">(${anns.length})</span></div>` + anns.map(a =>
+    if (anns.length) parts.push(`<div class="pdocHead">${esc(bookTitle(d.name))} <span class="muted">(${anns.length})</span></div>` + anns.map(a =>
       `<div class="ncard phl" data-doc="${d.id}" data-page="${a.page}" style="border-left-color:${a.color}"><div class="quote">${esc(a.text || '(highlight)')}</div>${a.note ? `<div class="note">${esc(a.note)}</div>` : ''}<div class="meta"><span class="muted">p. ${a.page}</span></div></div>`).join(''));
   }
   const hl = box.querySelector('#pnHl'); if (!hl) return;
@@ -1369,7 +1388,7 @@ function buildProjectNote() {
       const l = n.links?.[0]; const d = l && p.documents.find(x => x.id === l.doc); const pad = '  '.repeat(depth);
       const q = noteQuote(n).replace(/\s+/g, ' ');
       g += `${pad}- ${q ? `“${q}”` : ''}${q && n.text ? ' ' : ''}${n.text ? n.text.replace(/\n+/g, ' ') : ''}${!q && !n.text ? '(empty)' : ''}`;
-      g += d ? ` ([${d.name.replace(/\.pdf$/i, '')}, p. ${l.page}](${link(d, l.page)}))\n` : '\n';
+      g += d ? ` ([${bookTitle(d.name)}, p. ${l.page}](${link(d, l.page)}))\n` : '\n';
       walk(n.id, depth + 1);
     }
   };
@@ -1393,6 +1412,7 @@ function renderRecent() {
 // ---------------- workspace (split view with a canvas of excerpts and notes; see workspace.js) ----------------
 const { setupWorkspace } = await import('./workspace.js');
 WS = setupWorkspace({
+  bookTitle,
   onView: () => LX?.redraw(),
   S, $, esc, newId, now, status, COLORS, debounce, viewer, api, device: window.LEX_IOS ? 'ios' : 'windows',
   saveProject, openFile, goToAnnot, hidePop, showNotes, redrawAll,
@@ -1407,7 +1427,7 @@ WS = setupWorkspace({
       return S.project;
     }
     if (!S.path) return null;
-    const p = { format: 'lex-project/1', id: newId(), name: S.info.name.replace(/\.pdf$/i, ''), created: now(), updated: now(),
+    const p = { format: 'lex-project/1', id: newId(), name: bookTitle(S.info.name), created: now(), updated: now(),
       folders: [], documents: [], notes: [], activeDoc: null, workspace: { edges: [] } };
     addDocs(p, [{ id: S.path, name: S.info.name }]);
     p.activeDoc = p.documents[0].id;
@@ -1422,7 +1442,7 @@ const { setupLiquid } = await import('./liquid.js');
 LX = setupLiquid({
   S, $, esc, viewer, api, status, WS: () => WS, createFromSelection, hidePop, showAnnotPop, pageViewOf, listed,
   isOpenDoc: id => !!S.path && projDocOf(S.path)?.id === id,
-  docName: id => S.project?.documents.find(d => d.id === id)?.name?.replace(/\.pdf$/i, ''),
+  docName: id => S.project?.documents.find(d => d.id === id)?.name && bookTitle(S.project.documents.find(d => d.id === id).name),
 });
 const init = await api.init();
 S.settings = init.settings;

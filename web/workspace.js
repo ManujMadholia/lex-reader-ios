@@ -68,7 +68,8 @@ export function setupWorkspace(ctx) {
   function cardHtml(n) {
     if (n.card.kind === 'heading') return `<div class="wcard heading${W.sel === n.id ? ' sel' : ''}${W.born === n.id ? ' born' : ''}" data-id="${n.id}" style="left:${n.card.x}px;top:${n.card.y}px;width:${n.card.w || 420}px;--c:${n.color || COLORS[0]}"><div class="wtext${n.text ? '' : ' empty'}">${n.text ? esc(n.text) : 'Heading'}</div><span class="wport" title="Drag onto another card to connect"></span></div>`;
     const l = n.links?.[0], d = docOf(l), q = quoteOf(n);
-    const src = l ? `<div class="wsrc" title="Go to the page">${esc(d ? d.name.replace(/\.pdf$/i, '') : 'PDF')}${l.page ? ` · p. ${l.page}` : ''}</div>` : '';
+    const one = (proj()?.documents.length || 0) <= 1, name = d ? ctx.bookTitle(d.name) : 'PDF';
+    const src = l ? `<div class="wsrc" title="${esc(d ? d.name : '')} · go to the page">${one && l.page ? `p. ${l.page}` : esc(name) + (l.page ? ` · p. ${l.page}` : '')}</div>` : '';
     return `<div class="wcard${q ? ' excerpt' : ' memo'}${W.sel === n.id ? ' sel' : ''}${W.born === n.id ? ' born' : ''}${W.docked === n.id ? ' docked' : ''}" data-id="${n.id}" style="left:${n.card.x}px;top:${n.card.y}px;width:${n.card.w || CARD_W}px;--c:${n.color || COLORS[0]}">
       ${src}${q ? `<div class="wquote">${esc(q)}</div>` : ''}
       <div class="wtext${n.text ? '' : ' empty'}">${n.text ? esc(n.text) : (q ? 'Add a comment…' : 'Write a note…')}</div>
@@ -78,7 +79,7 @@ export function setupWorkspace(ctx) {
     if (!W.on) return;
     TREE.render();
     const ns = cardNotes();
-    $('#wsTitle').textContent = proj() ? proj().name : 'Workspace';
+    $('#wsTitle').textContent = proj() ? ctx.bookTitle(proj().name) : 'Workspace'; $('#wsTitle').title = proj()?.name || '';
     $('#wsSub').textContent = proj() ? `${ns.length} card${ns.length === 1 ? '' : 's'} · ${proj().documents.length} PDF${proj().documents.length === 1 ? '' : 's'}` : '';
     $('#wsEmpty').classList.toggle('hidden', ns.length > 0);
     cardsEl.innerHTML = ns.map(cardHtml).join('');

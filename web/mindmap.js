@@ -58,7 +58,7 @@ export function setupTree(ctx) {
     const q = quoteOf(n), t = n.text || '';
     return { q, t };
   }
-  const srcOf = n => { const l = n.links?.[0]; if (!l) return ''; const d = proj()?.documents.find(x => x.id === l.doc); return `${esc(d ? d.name.replace(/\.pdf$/i, '') : 'PDF')}${l.page ? ` · p. ${l.page}` : ''}`; };
+  const srcOf = n => { const l = n.links?.[0]; if (!l) return ''; const d = proj()?.documents.find(x => x.id === l.doc); return (proj().documents.length <= 1 && l.page) ? `p. ${l.page}` : `${esc(d ? ctx.bookTitle(d.name) : 'PDF')}${l.page ? ` · p. ${l.page}` : ''}`; };
 
   // ---------- outline ----------
   function renderOutline() {
@@ -93,7 +93,7 @@ export function setupTree(ctx) {
     const list = [];
     const walk = (pid, depth) => { for (const n of kids(pid)) { list.push([n, depth]); if (!T.collapsed.has(n.id)) walk(n.id, depth + 1); } };
     walk(null, 1);
-    const title = p.name.split(/ -- | — /)[0].replace(/_/g, ':').replace(/\s+/g, ' ').trim();
+    const title = ctx.bookTitle(p.name);
     mapNodes.innerHTML = `<div class="mnode mroot" data-id="" style="width:${NW}px" title="${esc(p.name)}">${esc(title.length > 90 ? title.slice(0, 88) + '…' : title)}</div>` + list.map(([n]) => {
       const { q, t } = label(n), k = kids(n.id).length;
       return `<div class="mnode${T.sel === n.id ? ' sel' : ''}${q ? ' mq' : ''}" data-id="${n.id}" style="width:${NW}px;--c:${n.color || COLORS[0]}">
