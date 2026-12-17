@@ -425,3 +425,13 @@ body.home-on .pager, body.home-on #findBox, body.home-on #colorPick, body.home-o
 .nfoot button:hover { color: var(--accent); }
 .nfoot .npage { color: var(--accent); padding-left: 0; }
 .nitem.off .nfoot [data-a=tocanvas] { color: var(--accent); }
+
+/* ---------- 0.11: project actions on the home page, Projects button ---------- */
+.ptw { position: relative; display: flex; }
+.ptw .ptile { flex: 1; }
+.pmore { position: absolute; top: 8px; right: 8px; z-index: 2; min-width: 34px; height: 28px; padding: 0 6px; border-radius: 8px; border: none; background: rgba(255, 255, 255, .75); color: #333; font-size: 11px; letter-spacing: 1px; opacity: .85; }
+.pmore:hover { opacity: 1; background: #fff; }
+.hmenu { min-width: 200px; z-index: 70; }
+.hmenu .danger, button.danger { color: var(--danger); }
+button.danger:not(.hmenu button) { border-color: var(--danger); }
+#btnProject.wide span, #btnProjects.wide span { font-size: 14px; }

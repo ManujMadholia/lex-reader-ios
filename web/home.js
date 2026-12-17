@@ -25,10 +25,10 @@ export function setupHome(ctx) {
     const recent = (ctx.recent?.() || []).slice(0, 6);
     const tiles = list.map(p => {
       const t = ctx.bookTitle(p.name);
-      return `<button class="ptile${p.current ? ' cur' : ''}" data-key="${esc(p.key)}" title="${esc(p.name)}">
+      return `<div class="ptw"><button class="pmore" data-m="${esc(p.key)}" title="Rename, delete…" aria-label="Project actions">•••</button><button class="ptile${p.current ? ' cur' : ''}" data-key="${esc(p.key)}" title="${esc(p.name)}">
         <div class="pcover" style="background:${cover(t)}"><span>${esc(initials(t))}</span></div>
         <div class="pname">${esc(t)}</div>
-        <div class="pmeta">${p.missing ? 'File not found' : `${p.documents ?? '?'} PDF${p.documents === 1 ? '' : 's'} · ${p.notes ?? 0} note${p.notes === 1 ? '' : 's'}`}${p.updated ? ` · ${ago(p.updated)}` : ''}</div></button>`;
+        <div class="pmeta">${p.missing ? 'File not found' : `${p.documents ?? '?'} PDF${p.documents === 1 ? '' : 's'} · ${p.notes ?? 0} note${p.notes === 1 ? '' : 's'}`}${p.updated ? ` · ${ago(p.updated)}` : ''}</div></button></div>`;
     }).join('');
     el.innerHTML = `<div class="hwrap">
       <div class="hhead"><h1>Projects</h1><span class="grow"></span>
@@ -50,6 +50,7 @@ export function setupHome(ctx) {
   }
   el.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.m) { e.stopPropagation(); menu(b); return; }
     if (b.dataset.key) { hide(); await ctx.open(b.dataset.key); return; }
     if (b.dataset.path) { hide(); ctx.openRecent(b.dataset.path); return; }
     const h = b.dataset.h;
@@ -58,6 +59,38 @@ export function setupHome(ctx) {
     if (h === 'new') pickNew();
     if (h === 'files' || h === 'folder') ctx.create(h);
   });
+  // a project's own menu: open, rename, remove from the list, delete (the PDFs and their highlights are never touched)
+  async function menu(btn) {
+    document.querySelector('.hmenu')?.remove();
+    const key = btn.dataset.m, list = await ctx.list(), p = list.find(x => x.key === key); if (!p) return;
+    const m = document.createElement('div'); m.className = 'menu hmenu';
+    m.innerHTML = `<button data-x="open">Open</button><button data-x="rename">Rename…</button>
+      ${ctx.forget ? '<button data-x="forget">Remove from this list</button>' : ''}<div class="msep"></div><button data-x="del" class="danger">Delete project…</button>`;
+    document.body.appendChild(m);
+    const r = btn.getBoundingClientRect(), w = m.offsetWidth;
+    m.style.top = Math.min(innerHeight - m.offsetHeight - 8, r.bottom + 4) + 'px'; m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
+    const close = () => { m.remove(); removeEventListener('pointerdown', away, true); };
+    const away = ev => { if (!m.contains(ev.target)) close(); };
+    setTimeout(() => addEventListener('pointerdown', away, true), 0);
+    m.onclick = async ev => {
+      const x = ev.target.closest('button')?.dataset.x; if (!x) return; close();
+      const t = ctx.bookTitle(p.name);
+      if (x === 'open') { hide(); await ctx.open(key); }
+      if (x === 'rename') {
+        const n = await ctx.modal(`<div style="min-width:min(380px,86vw)"><b>Rename project</b><input id="hrName" type="text" value="${esc(p.name)}" style="width:100%;margin:10px 0"><div class="row"><span class="grow"></span><button id="hrC">Cancel</button><button id="hrOk" class="primary">Rename</button></div></div>`,
+          (el, done) => { const i = el.querySelector('#hrName'); i.focus(); i.select(); el.querySelector('#hrOk').onclick = () => done(i.value.trim()); el.querySelector('#hrC').onclick = () => done(null); i.onkeydown = e => { if (e.key === 'Enter') done(i.value.trim()); if (e.key === 'Escape') done(null); }; });
+        if (n && n !== p.name) { await ctx.rename(key, n); render(); }
+      }
+      if (x === 'forget') { await ctx.forget(key); render(); }
+      if (x === 'del') {
+        const ok = await ctx.modal(`<div style="max-width:440px"><b>Delete “${esc(t)}”?</b>
+          <p class="muted small">${esc(ctx.deleteNote || 'Its canvas, outline, mind map and project notes are deleted.')} Your PDFs and their highlights are not touched.</p>
+          <div class="row"><span class="grow"></span><button id="hdC">Cancel</button><button id="hdOk" class="danger">Delete</button></div></div>`,
+          (el, done) => { el.querySelector('#hdOk').onclick = () => done(true); el.querySelector('#hdC').onclick = () => done(false); });
+        if (ok) { await ctx.remove(key); render(); }
+      }
+    };
+  }
   function show() { H.on = true; el.style.top = ($('#toolbar')?.getBoundingClientRect().bottom || 52) + 'px'; el.classList.remove('hidden'); document.body.classList.add('home-on'); render(); }
   function hide() { H.on = false; el.classList.add('hidden'); document.body.classList.remove('home-on'); }
   return { show, hide, render: () => H.on && render(), isOn: () => H.on };

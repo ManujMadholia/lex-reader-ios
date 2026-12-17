@@ -1466,6 +1466,13 @@ HOME = setupHome({
   list: async () => (await api.projectsList()).map(p => ({ key: p.id, name: p.name, updated: p.updated, documents: p.documents, notes: p.notes, current: S.project?.id === p.id })),
   open: async key => { const p = S.project?.id === key ? S.project : await api.projectLoad(key); if (p) openProject(p); else alertBox('Could not open this project.'); },
   create: kind => makeProject({ make: kind, name: '' }),
+  async rename(key, name) {
+    const p = S.project?.id === key ? S.project : await api.projectLoad(key); if (!p) return;
+    p.name = name; await api.projectSave(p);
+    if (S.project?.id === key) { renderProjectBar(); updateTitle(); WS?.render(); }
+  },
+  async remove(key) { if (S.project?.id === key) closeProject(); await api.projectDelete(key); },
+  deleteNote: 'It is removed from Lex Reader with its canvas, outline, mind map and project notes.',
   recent: () => (S.settings.recent || []).map(path => ({ path, name: api.displayName(path) })),
   openRecent: path => openFile(path),
   tips: 'Press and hold a word to select it: its legal meaning appears below. Pinch the page vertically to collapse it.',
