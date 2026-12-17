@@ -996,7 +996,7 @@ function closeOverlays() { if (!overlayMode()) return; $('#sidebar').classList.a
 function showSidebar(on) { $('#sidebar').classList.toggle('hidden', !on); S.settings.sidebar = on; api.settingsSet({ sidebar: on }); WS?.applySplit(); }
 function selectTab(t) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
-  ['thumbs', 'outline', 'dict'].forEach(x => $('#tab-' + x).classList.toggle('hidden', x !== t));
+  ['thumbs', 'outline', 'dict', 'project'].forEach(x => $('#tab-' + x).classList.toggle('hidden', x !== t));
   if (t === 'dict') setTimeout(() => $('#dictInput').focus(), 0);
   if (t === 'thumbs') markCurrentThumb(viewer.currentPageNumber);
 }
@@ -1252,22 +1252,38 @@ function closeProject() {
   $('#notesTabs').classList.add('hidden');
   setNotesMode('pdf'); renderProjectBar();
 }
+// the project lives in the left pane's Project tab, as on Windows: its PDFs, add more, rename, close
 function renderProjectBar() {
-  const bar = $('#projectBar'); const p = S.project;
-  bar.classList.toggle('hidden', !p);
-  if (!p) return;
+  $('#projectBar').classList.add('hidden');
+  const box = $('#projectBox'); const p = S.project;
+  if (!p) {
+    box.innerHTML = `<p class="muted small" style="padding:10px">No project is open. A project keeps PDFs together with their canvas, notes and mind map.</p><div class="pjBtns"><button data-a="home" class="primarySm">Projects…</button></div>`;
+    box.querySelector('[data-a=home]').onclick = () => HOME.show();
+    return;
+  }
   const inProj = !!projDocOf(S.path);
-  bar.innerHTML = `<b title="Project">▣ ${esc(p.name)}</b>` + p.documents.map(d => {
-    const ok = !!d.locators?.ios;
-    return `<button class="pchip${d.locators?.ios === S.path ? ' on' : ''}${ok ? '' : ' missing'}" data-id="${d.id}" title="${ok ? esc(d.name) : 'Not on this iPad yet: tap to find it'}">${esc(bookTitle(d.name))}</button>`;
-  }).join('') + `<button class="pchip add" data-add="1">Add PDFs…</button><button class="pchip add" data-folder="1">Add folder…</button>${S.path && !inProj ? '<button class="pchip add" data-this="1">Add this PDF</button>' : ''}`;
-  bar.querySelectorAll('.pchip').forEach(b => b.onclick = async () => {
-    if (b.dataset.add) { const files = await api.pickPdfFiles(); files.forEach(f => { if (!projDocOf(f.id)) p.documents.push(docEntry(f)); }); saveProject(); renderProjectBar(); if (files[0]) openFile(files[0].id); return; }
-    if (b.dataset.folder) { await addFolderTo(p); return; }
-    if (b.dataset.this) { p.documents.push(docEntry({ id: S.path, name: S.info.name })); saveProject(); renderProjectBar(); return; }
-    const d = p.documents.find(x => x.id === b.dataset.id);
+  box.innerHTML = `<div class="pjHead"><b>${esc(p.name)}</b><span class="muted small">${p.documents.length} PDF${p.documents.length === 1 ? '' : 's'} · ${p.notes.length} note${p.notes.length === 1 ? '' : 's'}</span></div>
+    <div class="pjBtns"><button data-a="files" class="primarySm">Add PDFs…</button><button data-a="folder" class="primarySm">Add folder…</button>${S.path && !inProj ? '<button data-a="this" class="primarySm">Add this PDF</button>' : ''}</div>
+    <div class="pjBtns small"><button data-a="rename">Rename</button><button data-a="close">Close</button><button data-a="home">All projects</button></div>
+    <div class="pjDocs">${p.documents.map(d => { const ok = !!d.locators?.ios; return `<div class="pjDoc${d.locators?.ios === S.path ? ' current' : ''}${ok ? '' : ' missing'}" data-id="${d.id}" title="${ok ? esc(d.name) : 'Not on this iPad yet: tap to find it'}"><span class="pjName">${esc(bookTitle(d.name))}</span>${ok ? '<button data-remove title="Remove from project (the file is not deleted)">×</button>' : '<button data-relink>Find…</button>'}</div>`; }).join('')}</div>`;
+  box.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+    const a = b.dataset.a;
+    if (a === 'files') { const files = await api.pickPdfFiles(); addDocs(p, files); saveProject(); renderProjectBar(); if (files[0]) openFile(files[0].id); }
+    if (a === 'folder') await addFolderTo(p);
+    if (a === 'this') { p.documents.push(docEntry({ id: S.path, name: S.info.name })); saveProject(); renderProjectBar(); }
+    if (a === 'close') { closeProject(); HOME.show(); }
+    if (a === 'home') HOME.show();
+    if (a === 'rename') {
+      const n = await modal(`<div style="min-width:min(380px,86vw)"><b>Rename project</b><input id="pjName" type="text" value="${esc(p.name)}" style="width:100%;margin:10px 0"><div class="row"><span class="grow"></span><button id="pjC">Cancel</button><button id="pjOk" class="primary">Rename</button></div></div>`,
+        (el, done) => { const i = el.querySelector('#pjName'); i.focus(); i.select(); el.querySelector('#pjOk').onclick = () => done(i.value.trim()); el.querySelector('#pjC').onclick = () => done(null); i.onkeydown = e => { if (e.key === 'Enter') done(i.value.trim()); }; });
+      if (n && n !== p.name) { p.name = n; saveProject(); renderProjectBar(); updateTitle(); WS?.render(); }
+    }
+  });
+  box.querySelectorAll('.pjDoc').forEach(el => el.onclick = async ev => {
+    const d = p.documents.find(x => x.id === el.dataset.id); if (!d) return;
+    if (ev.target.closest('[data-remove]')) { p.documents = p.documents.filter(x => x !== d); saveProject(); renderProjectBar(); return; }
     if (!d.locators?.ios) { const files = await api.pickPdfFiles(); if (files[0]) { d.locators = { ...(d.locators || {}), ios: files[0].id }; saveProject(); openFile(files[0].id); } return; }
-    p.activeDoc = d.id; saveProject(); openFile(d.locators.ios);
+    closeOverlays(); p.activeDoc = d.id; saveProject(); if (d.locators.ios !== S.path) openFile(d.locators.ios);
   });
 }
 function addDocs(p, files) {
@@ -1446,7 +1462,7 @@ WS = setupWorkspace({
     p.activeDoc = p.documents[0].id;
     openProject(p, { open: false });
     saveProject();
-    status(`Started a workspace for “${p.name}”. Add more PDFs to it from the project bar.`);
+    status(`Started a workspace for “${p.name}”. Add more PDFs to it from the Project tab on the left.`);
     return p;
   },
   notesChanged: () => { if (S.notesMode === 'project' && !$('#notesPanel').classList.contains('hidden')) renderProjectNotes(); },
@@ -1460,7 +1476,7 @@ $('#btnAutoExcerpt').onclick = () => { S.settings.autoExcerpt = !S.settings.auto
 $('#btnChapters').onclick = () => { S.settings.chapterMap = S.settings.chapterMap === false; api.settingsSet({ chapterMap: S.settings.chapterMap }); studyMenu(); status(S.settings.chapterMap ? 'New excerpts are filed under their chapter in the outline and mind map.' : 'New excerpts are no longer filed by chapter.'); };
 const { setupHome } = await import('./home.js');
 HOME = setupHome({
-  version: 'iPad 0.12.0',
+  version: 'iPad 0.13.0',
   $, esc, bookTitle, modal,
   hasDoc: () => !!S.doc,
   openPdf: () => chooseAndOpen(),

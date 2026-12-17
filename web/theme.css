@@ -436,3 +436,23 @@ body.home-on .pager, body.home-on #findBox, body.home-on #colorPick, body.home-o
 button.danger:not(.hmenu button) { border-color: var(--danger); }
 #btnProject.wide span, #btnProjects.wide span { font-size: 14px; }
 .hver { margin-top: 14px; opacity: .7; }
+
+/* ---------- 0.12: Project tab in the left pane (iPad and Windows alike) ---------- */
+#projectBar { display: none !important; }
+.pjHead { padding: 12px 12px 4px; display: flex; flex-direction: column; gap: 2px; }
+.pjHead b { font-size: 15px; }
+.pjBtns { display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 10px; }
+#projectBox .pjBtns:not(.small) { flex-direction: column; align-items: stretch; }
+.pjDocs { padding: 4px 6px; }
+.pjDoc { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.pjDoc .pjName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pjDoc:hover { background: var(--accent-soft); }
+.pjDoc.current { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.pjDoc.missing .pjName { color: var(--muted); text-decoration: line-through; }
+.pjDoc button { padding: 0 6px; }
+body.ws-touch .pjDoc { padding: 11px 8px; }
+button.primarySm { background: var(--accent-soft); color: var(--accent); border: 1px solid transparent; font-weight: 500; }
+button.primarySm:hover { border-color: var(--accent); }
+body.ws-touch #sideSplitter { flex-basis: 18px; }
+body.ws-touch #splitter { flex-basis: 18px; }
+body.ws-touch #sideSplitter span, body.ws-touch #splitter span { width: 5px; height: 56px; }
