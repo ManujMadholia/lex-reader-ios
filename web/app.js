@@ -1460,6 +1460,7 @@ $('#btnAutoExcerpt').onclick = () => { S.settings.autoExcerpt = !S.settings.auto
 $('#btnChapters').onclick = () => { S.settings.chapterMap = S.settings.chapterMap === false; api.settingsSet({ chapterMap: S.settings.chapterMap }); studyMenu(); status(S.settings.chapterMap ? 'New excerpts are filed under their chapter in the outline and mind map.' : 'New excerpts are no longer filed by chapter.'); };
 const { setupHome } = await import('./home.js');
 HOME = setupHome({
+  version: 'iPad 0.12.0',
   $, esc, bookTitle, modal,
   hasDoc: () => !!S.doc,
   openPdf: () => chooseAndOpen(),
@@ -1497,9 +1498,11 @@ renderNotes();
 $('#welcomeBooks').onclick = () => (S.settings.books ? browseBooks('') : setBooksFolder());
 $('#welcomeBooks').textContent = S.settings.books ? 'Books folder: ' + S.settings.books.name : 'Set a books folder…';
 updateRepoButton();
-if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.currentProject); if (p) openProject(p, { open: !init.file }); }
-if (init.file) openFile(init.file, { page: init.page });
-else if (!S.project) HOME.show();
+// the app always starts on the Projects page (LiquidText habit); a PDF sent to the app (Files, Share, a lexreader:// link) opens straight away, in its project
+if (init.file) {
+  if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.currentProject); if (p) openProject(p, { open: false }); }
+  openFile(init.file, { page: init.page });
+} else HOME.show();
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
 if (S.settings.workspace !== false && innerWidth >= 900) WS.show(true, S.project ? (S.settings.wsMode || 'notes') : 'notes');
 window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects, touch, get LX() { return LX; }, get HOME() { return HOME; }, get WS() { return WS; } };

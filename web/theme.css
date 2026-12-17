@@ -435,3 +435,4 @@ body.home-on .pager, body.home-on #findBox, body.home-on #colorPick, body.home-o
 .hmenu .danger, button.danger { color: var(--danger); }
 button.danger:not(.hmenu button) { border-color: var(--danger); }
 #btnProject.wide span, #btnProjects.wide span { font-size: 14px; }
+.hver { margin-top: 14px; opacity: .7; }

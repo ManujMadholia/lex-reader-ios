@@ -39,7 +39,8 @@ export function setupHome(ctx) {
            <p>A project keeps one or more PDFs together with your highlights, excerpts, notes and mind map, like a LiquidText project or a MarginNote notebook.</p>
            <div class="row"><button class="accent" data-h="files">Choose PDFs…</button><button data-h="folder">Use a folder of PDFs…</button></div></div>`}
       ${recent.length ? `<h3>Recent PDFs</h3><div class="hrecent">${recent.map(r => `<button data-path="${esc(r.path)}" title="${esc(r.path)}">${esc(ctx.bookTitle(r.name))}</button>`).join('')}</div>` : ''}
-      <div class="hfoot muted small">${esc(ctx.tips || '')}</div></div>`;
+      <div class="hfoot muted small">${esc(ctx.tips || '')}</div>
+      ${ctx.version ? `<div class="hver muted small">Lex Reader ${esc(ctx.version)}</div>` : ''}</div>`;
   }
   async function pickNew() {
     const r = await ctx.modal(`<div style="min-width:min(420px,86vw)"><b>New project</b>
