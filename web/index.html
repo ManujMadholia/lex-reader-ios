@@ -15,7 +15,7 @@
   <div class="tgroup">
     <button id="btnSidebar" class="icon" title="Pages, contents and dictionary (⌘B)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9 4.5v15"/></svg></button>
     <button id="btnOpen" class="icon" title="Open PDF (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2 2 0 0 1 6 4.5h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></button>
-    <button id="btnProjects" class="icon" title="Projects: several PDFs with shared notes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg></button>
+    <button id="btnProjects" class="icon" title="Projects (home)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg></button>
   </div>
   <div id="docTitle" class="docTitle"><span id="docName">Lex Reader</span><span id="docProj"></span></div>
   <div class="tgroup pager">
@@ -70,6 +70,7 @@
 </div>
 <div id="projectBar" class="hidden"></div>
 
+<div id="home" class="hidden"></div>
 <main id="main">
   <aside id="sidebar" class="panel">
     <nav class="tabs">
@@ -89,6 +90,7 @@
       <div id="dictEntry"></div>
     </div>
   </aside>
+  <div id="sideSplitter" title="Drag to resize"><span></span></div>
 
   <section id="viewerWrap">
     <div id="viewerContainer" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
@@ -113,7 +115,7 @@
     <div id="wsBar">
       <b id="wsTitle">Workspace</b><span id="wsSub" class="muted small"></span>
       <span class="grow"></span>
-      <div id="wsModes" class="segs"><button data-mode="canvas" class="on">Canvas</button><button data-mode="outline">Outline</button><button data-mode="map">Mind map</button><button data-mode="review">Review</button></div>
+      <div id="wsModes" class="segs"><button data-mode="notes">Notes</button><button data-mode="canvas" class="on">Canvas</button><button data-mode="outline">Outline</button><button data-mode="map">Mind map</button><button data-mode="review">Review</button></div>
       <select id="wsTag" class="hidden" title="Show only cards with this #tag"></select>
       <button id="wsAddHead" title="Heading text on the canvas">+ Heading</button>
       <button id="wsAddNote" title="New note card (or double-tap the canvas)">+ Note</button>

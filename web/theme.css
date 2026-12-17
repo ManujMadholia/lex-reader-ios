@@ -351,3 +351,43 @@ body.ws-touch #wsCardBar button { min-height: 40px; }
 .rg { display: flex; flex-direction: column; align-items: center; min-width: 110px; min-height: 52px; border: 1px solid var(--line); background: var(--card); }
 .rg span { font-size: 11.5px; color: var(--muted); }
 .rg.g0 b { color: var(--danger); } .rg.g1 b { color: #b7791f; } .rg.g2 b { color: #2e9d57; } .rg.g3 b { color: var(--accent); }
+
+/* ---------- 0.9: projects home, three resizable panes ---------- */
+#sideSplitter { flex: 0 0 8px; cursor: col-resize; display: flex; align-items: center; justify-content: center; background: var(--panel); border-right: 1px solid var(--line); touch-action: none; }
+#sideSplitter span { width: 3px; height: 40px; border-radius: 2px; background: var(--field-line); }
+#sideSplitter.active span, #sideSplitter:hover span { background: var(--accent); }
+#sidebar.hidden + #sideSplitter { display: none; }
+#sidebar { flex: none; min-width: 180px; max-width: 520px; }
+#notesPanel.inWs { position: static !important; width: auto !important; flex: 1; min-height: 0; overflow: auto; border: none; box-shadow: none !important; background: var(--canvas); }
+#notesPanel.inWs .notesHead { position: sticky; top: 0; z-index: 2; background: var(--panel); }
+#wsBar.notesMode #wsAddNote, #wsBar.notesMode #wsAddHead, #wsBar.notesMode #wsFit, #wsBar.notesMode #wsZoom, #wsBar.notesMode #wsTag, #wsBar.notesMode #wsSub { display: none; }
+body.ws-on #notesPanel:not(.inWs) { display: none; }
+@media (max-width: 1099px) { #sideSplitter { display: none; } }
+
+#home { position: fixed; left: 0; right: 0; top: var(--tb, 52px); bottom: 0; z-index: 45; overflow: auto; background: var(--bg); }
+body.home-on #main, body.home-on #projectBar { visibility: hidden; }
+.hwrap { max-width: 1100px; margin: 0 auto; padding: 28px 28px 60px; }
+.hhead { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.hhead h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; font-size: 32px; margin: 0; }
+.hhead button { min-height: 38px; padding: 4px 14px; }
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px; }
+.ptile { display: flex; flex-direction: column; align-items: stretch; text-align: left; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden;
+  box-shadow: 0 1px 3px rgba(40, 35, 20, .08); transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), box-shadow .18s; cursor: pointer; }
+.ptile:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(40, 35, 20, .14); background: var(--card) !important; }
+.ptile.cur { border-color: var(--accent); }
+.pcover { height: 120px; display: flex; align-items: center; justify-content: center; }
+.pcover span { font-family: Georgia, serif; font-size: 40px; color: rgba(30, 30, 40, .55); }
+.pnew .pcover { background: var(--accent-soft); } .pnew .pcover span { color: var(--accent); font-family: inherit; font-size: 48px; font-weight: 300; }
+.pname { padding: 10px 12px 2px; font-weight: 600; font-size: 14.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pmeta { padding: 0 12px 12px; font-size: 12px; color: var(--muted); }
+.hempty { max-width: 520px; margin: 60px auto; text-align: center; }
+.hempty .hicon { width: 84px; height: 84px; margin: 0 auto 14px; border-radius: 22px; background: var(--accent-soft); color: var(--accent); font-size: 44px; line-height: 84px; }
+.hempty h2 { font-family: Georgia, serif; font-weight: 500; margin: 0 0 8px; }
+.hempty p { color: var(--muted); line-height: 1.5; }
+.hempty .row { justify-content: center; gap: 10px; margin-top: 16px; }
+.hempty button { min-height: 42px; padding: 4px 18px; }
+.hwrap h3 { margin: 34px 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.hrecent { display: flex; flex-wrap: wrap; gap: 8px; }
+.hrecent button { border: 1px solid var(--line); background: var(--card); padding: 6px 12px; border-radius: 10px; max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hfoot { margin-top: 30px; }
+body.home-on .pager, body.home-on #findBox, body.home-on #colorPick, body.home-on #btnHighlight, body.home-on #btnCollapse, body.home-on #btnWorkspace, body.home-on #btnNotes, body.home-on #btnSave, body.home-on #btnSidebar { visibility: hidden; }

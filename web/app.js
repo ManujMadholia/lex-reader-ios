@@ -12,6 +12,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const COLORS = ['#fff176', '#a5d6a7', '#90caf9', '#f8bbd0', '#ffcc80'];
 const EDITOR_PREFIX = 'pdfjs_internal_editor_';
 let LX = null; // collapse, link lines, margin comments (liquid.js)
+let HOME = null; // projects home (home.js)
 let WS = null; // workspace (set up near the end, see workspace.js)
 
 // ---------------- state ----------------
@@ -114,7 +115,7 @@ async function openFile(path, { keepView = false, page = null } = {}) {
   viewer.setDocument(doc);
   LX?.docChanged();
   linkService.setDocument(doc, null);
-  $('#welcome').classList.add('hidden');
+  $('#welcome').classList.add('hidden'); HOME?.hide();
   $('#pageCount').textContent = '/ ' + doc.numPages;
   document.title = info.name + ' — Lex Reader';
   busy('');
@@ -989,15 +990,16 @@ async function exportMarkdown() {
 // ---------------- sidebar / panels ----------------
 // On narrower screens (iPad portrait, phones) the side panels float over the page: only one at a time, and they close after a jump.
 const overlayMode = () => innerWidth < 1100;
-function closeOverlays() { if (!overlayMode()) return; $('#sidebar').classList.add('hidden'); $('#notesPanel').classList.add('hidden'); $('#btnNotes').classList.remove('on'); }
-function showSidebar(on) { if (on && overlayMode()) { $('#notesPanel').classList.add('hidden'); $('#btnNotes').classList.remove('on'); } $('#sidebar').classList.toggle('hidden', !on); S.settings.sidebar = on; api.settingsSet({ sidebar: on }); }
+function closeOverlays() { if (!overlayMode()) return; $('#sidebar').classList.add('hidden'); }
+function showSidebar(on) { $('#sidebar').classList.toggle('hidden', !on); S.settings.sidebar = on; api.settingsSet({ sidebar: on }); WS?.applySplit(); }
 function selectTab(t) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   ['thumbs', 'outline', 'dict'].forEach(x => $('#tab-' + x).classList.toggle('hidden', x !== t));
   if (t === 'dict') setTimeout(() => $('#dictInput').focus(), 0);
   if (t === 'thumbs') markCurrentThumb(viewer.currentPageNumber);
 }
-function showNotes(on) { if (on && overlayMode()) $('#sidebar').classList.add('hidden'); if (on) renderNotes(); $('#notesPanel').classList.toggle('hidden', !on); $('#btnNotes').classList.toggle('on', on); api.settingsSet({ notesPanel: on }); }
+// highlights and notes are a tab of the third pane (beside Canvas, Outline, Mind map and Review)
+function showNotes(on) { if (on) { if (overlayMode() && innerWidth < 900) $('#sidebar').classList.add('hidden'); WS.show(true, 'notes'); } else if (WS.mode() === 'notes') WS.show(false); }
 function renderColorPick() {
   $('#colorPick').innerHTML = swatches(S.color);
   $('#colorPick').querySelectorAll('.swatch').forEach(s => s.onclick = () => {
@@ -1024,7 +1026,7 @@ $('#btnOpen').onclick = chooseAndOpen;
 $('#welcomeOpen').onclick = chooseAndOpen;
 $('#btnSave').onclick = saveToPdf;
 $('#btnSidebar').onclick = () => showSidebar($('#sidebar').classList.contains('hidden'));
-$('#btnNotes').onclick = () => showNotes($('#notesPanel').classList.contains('hidden'));
+$('#btnNotes').onclick = () => showNotes(WS.mode() !== 'notes');
 $('#btnDict').onclick = () => { showSidebar(true); selectTab('dict'); };
 $('#btnNight').onclick = () => setNight(!document.body.classList.contains('night'));
 $('#btnHighlight').onclick = () => { if (createFromSelection(S.color)) hidePop(); else status('Select some text first'); };
@@ -1041,7 +1043,7 @@ $('#btnOpenRepo').onclick = () => { if (S.path && S.settings.repo) api.repoOpen(
 api.onGotoPage(n => { if (S.doc && n >= 1 && n <= S.doc.numPages) viewer.currentPageNumber = n; });
 $('#notesFilter').oninput = debounce(renderNotes, 150);
 $('#showPdfHl').onchange = e => { S.settings.showPdfHighlights = e.target.checked; api.settingsSet({ showPdfHighlights: e.target.checked }); renderNotes(); syncRepo(); };
-$('#btnProjects').onclick = () => projectsDialog();
+$('#btnProjects').onclick = () => (HOME.isOn() && S.doc ? HOME.hide() : HOME.show());
 $('#btnAddProj').onclick = () => addToProjectDialog();
 document.querySelectorAll('#notesTabs button').forEach(b => b.onclick = () => setNotesMode(b.dataset.m));
 $('#dictInput').oninput = dictSearch;
@@ -1129,7 +1131,7 @@ document.addEventListener('keydown', e => {
     if (k === 'd' && e.shiftKey) { e.preventDefault(); setNight(!document.body.classList.contains('night')); return; }
     if (k === 'd') { e.preventDefault(); const t = getSelection().toString().trim(); if (t) panelDefine(cleanTerm(t)); else { showSidebar(true); selectTab('dict'); } return; }
     if (k === 'e') { e.preventDefault(); WS.show(!WS.isOn()); return; }
-    if (k === 'm') { e.preventDefault(); showNotes($('#notesPanel').classList.contains('hidden')); return; }
+    if (k === 'm') { e.preventDefault(); showNotes(WS.mode() !== 'notes'); return; }
     if (k === 'n') { e.preventDefault(); api.newWindow(null); return; }
     if (k === 'i' && e.shiftKey) { api.toggleDevtools(); return; }
     if (k === '=' || k === '+') { e.preventDefault(); viewer.increaseScale(); return; }
@@ -1212,6 +1214,9 @@ async function projectsDialog() {
     return;
   }
   if (r.open) { const p = await api.projectLoad(r.open); if (p) openProject(p); else alertBox('Could not open this project.'); return; }
+  return makeProject(r);
+}
+async function makeProject(r) {
   let files = [], folderName = '', where = null, folders = [];
   if (r.make === 'folder') {
     const f = await api.importFolder(); if (!f) return;
@@ -1230,7 +1235,7 @@ async function projectsDialog() {
   openProject(p);
 }
 function openProject(p, { open = true } = {}) {
-  S.project = p;
+  S.project = p; HOME?.hide();
   api.settingsSet({ currentProject: p.id });
   $('#notesTabs').classList.remove('hidden');
   renderProjectBar();
@@ -1414,6 +1419,7 @@ function renderRecent() {
 // ---------------- workspace (split view with a canvas of excerpts and notes; see workspace.js) ----------------
 const { setupWorkspace } = await import('./workspace.js');
 WS = setupWorkspace({
+  renderNotes: () => renderNotes(),
   savePath: n => n,
   bookTitle,
   onView: () => LX?.redraw(),
@@ -1448,6 +1454,18 @@ function studyMenu() {
 }
 $('#btnAutoExcerpt').onclick = () => { S.settings.autoExcerpt = !S.settings.autoExcerpt; api.settingsSet({ autoExcerpt: S.settings.autoExcerpt }); studyMenu(); status(S.settings.autoExcerpt ? 'Auto-excerpt on: selected text goes straight onto the workspace as a card.' : 'Auto-excerpt off.'); };
 $('#btnChapters').onclick = () => { S.settings.chapterMap = S.settings.chapterMap === false; api.settingsSet({ chapterMap: S.settings.chapterMap }); studyMenu(); status(S.settings.chapterMap ? 'New excerpts are filed under their chapter in the outline and mind map.' : 'New excerpts are no longer filed by chapter.'); };
+const { setupHome } = await import('./home.js');
+HOME = setupHome({
+  $, esc, bookTitle, modal,
+  hasDoc: () => !!S.doc,
+  openPdf: () => chooseAndOpen(),
+  list: async () => (await api.projectsList()).map(p => ({ key: p.id, name: p.name, updated: p.updated, documents: p.documents, notes: p.notes, current: S.project?.id === p.id })),
+  open: async key => { const p = S.project?.id === key ? S.project : await api.projectLoad(key); if (p) openProject(p); else alertBox('Could not open this project.'); },
+  create: kind => makeProject({ make: kind, name: '' }),
+  recent: () => (S.settings.recent || []).map(path => ({ path, name: api.displayName(path) })),
+  openRecent: path => openFile(path),
+  tips: 'Press and hold a word to select it: its legal meaning appears below. Pinch the page vertically to collapse it.',
+});
 const { setupLiquid } = await import('./liquid.js');
 LX = setupLiquid({
   S, $, esc, viewer, api, status, WS: () => WS, createFromSelection, hidePop, showAnnotPop, pageViewOf, listed,
@@ -1456,11 +1474,12 @@ LX = setupLiquid({
 });
 const init = await api.init();
 S.settings = init.settings;
+// 0.9 layout: navigation | PDF | notes and workspace. Earlier versions saved the side panes as closed; start the new layout open once.
+if (S.settings.layout !== 3) { Object.assign(S.settings, { layout: 3, sidebar: true, workspace: true }); delete S.settings.notesPanel; api.settingsSet({ layout: 3, sidebar: true, workspace: true }); }
 S.color = COLORS.includes(init.settings.color) ? init.settings.color : COLORS[0];
 renderColorPick();
 setDictStatus(init.dict, init.dictError);
 showSidebar(init.settings.sidebar === true || (init.settings.sidebar !== false && innerWidth >= 1100));
-showNotes(init.settings.notesPanel === true || (init.settings.notesPanel !== false && innerWidth >= 1300));
 if (init.settings.night) setNight(true);
 renderRecent(); studyMenu();
 renderNotes();
@@ -1469,6 +1488,7 @@ $('#welcomeBooks').textContent = S.settings.books ? 'Books folder: ' + S.setting
 updateRepoButton();
 if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.currentProject); if (p) openProject(p, { open: !init.file }); }
 if (init.file) openFile(init.file, { page: init.page });
+else if (!S.project) HOME.show();
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
-if (S.settings.workspace && S.project) WS.show(true);
-window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects, touch, get LX() { return LX; }, get WS() { return WS; } };
+if (S.settings.workspace !== false && innerWidth >= 900) WS.show(true, S.project ? (S.settings.wsMode || 'notes') : 'notes');
+window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects, touch, get LX() { return LX; }, get HOME() { return HOME; }, get WS() { return WS; } };

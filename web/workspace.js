@@ -137,7 +137,7 @@ export function setupWorkspace(ctx) {
     if (!W.on) return;
     TREE.render();
     const ns = cardNotes();
-    $('#wsTitle').textContent = proj() ? ctx.bookTitle(proj().name) : 'Workspace'; $('#wsTitle').title = proj()?.name || '';
+    $('#wsTitle').textContent = proj() ? ctx.bookTitle(proj().name) : (S.info ? ctx.bookTitle(S.info.name) : 'Notes'); $('#wsTitle').title = proj()?.name || '';
     $('#wsSub').textContent = proj() ? `${ns.length} card${ns.length === 1 ? '' : 's'} · ${proj().documents.length} PDF${proj().documents.length === 1 ? '' : 's'}` : '';
     $('#wsEmpty').classList.toggle('hidden', ns.length > 0);
     renderTagPick(); REV.badge();
@@ -313,10 +313,10 @@ export function setupWorkspace(ctx) {
     if (!a) return null;
     const p = await ensureProject(); if (!p) return null;
     const existing = cardFor(a.id);
-    if (existing) { if (!W.on) show(true); reveal(existing); select(existing.id); if (TREE.mode() !== 'canvas') TREE.select(existing.id); return existing; }
+    if (existing) { if (!W.on || W.mode === 'notes') show(true, lastMode()); reveal(existing); select(existing.id); if (TREE.mode() !== 'canvas') TREE.select(existing.id); return existing; }
     const d = ctx.currentDoc();
     if (!d) return null;
-    if (!W.on) await show(true);
+    if (!W.on || W.mode === 'notes') await show(true, lastMode());
     const [x, y] = at ? toPlane(at[0], at[1]).map((v, i) => v - (i ? 20 : CARD_W / 2)) : freeSpot();
     const n = { id: newId(), text: '', color: a.color, created: now(), modified: now(),
       links: [{ doc: d.id, page: a.page, annotation: a.id, quote: (a.text || '').slice(0, 2000) }], card: { x: Math.round(x), y: Math.round(y), w: CARD_W } };
@@ -365,7 +365,7 @@ export function setupWorkspace(ctx) {
       btn.setPointerCapture?.(e.pointerId);
       const move = ev => {
         if (!dragging && Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) > 8) {
-          dragging = true; if (!W.on) show(true);
+          dragging = true; if (!W.on || W.mode === 'notes') show(true, lastMode());
           ghost.textContent = (label || '').slice(0, 140) || 'Excerpt'; ghost.classList.remove('hidden');
           document.body.classList.add('wsDragging');
         }
@@ -495,11 +495,30 @@ export function setupWorkspace(ctx) {
   }, { passive: false });
   for (const t of ['gesturestart', 'gesturechange', 'gestureend']) canvas.addEventListener(t, e => e.preventDefault(), { passive: false });
 
+  // ---------- left pane width (navigation) ----------
+  const side = $('#sidebar'), ss = $('#sideSplitter');
+  const applySide = () => { const w = S.settings.sideW; if (w) side.style.width = w + 'px'; };
+  if (ss) {
+    ss.addEventListener('pointerdown', e => {
+      e.preventDefault(); ss.setPointerCapture(e.pointerId); ss.classList.add('active');
+      const left = side.getBoundingClientRect().left;
+      const move = ev => { S.settings.sideW = Math.round(Math.min(520, Math.max(180, ev.clientX - left))); applySide(); };
+      const up = () => { ss.removeEventListener('pointermove', move); ss.removeEventListener('pointerup', up); ss.classList.remove('active'); applySplit(); ctx.api.settingsSet({ sideW: S.settings.sideW }); refitPdf(); ctx.onView?.(); };
+      ss.addEventListener('pointermove', move); ss.addEventListener('pointerup', up);
+    });
+    ss.addEventListener('dblclick', () => { S.settings.sideW = 280; applySide(); ctx.api.settingsSet({ sideW: 280 }); refitPdf(); });
+    setTimeout(applySide, 0);
+  }
+
   // ---------- split view ----------
   const splitter = $('#splitter');
   function applySplit() {
     const f = Math.min(0.75, Math.max(0.25, S.settings.wsSplit || 0.5));
-    $('#viewerWrap').style.flex = W.on ? `0 0 ${f * 100}%` : '';
+    // a share of the room left of the navigation pane (so the third pane keeps its size when the left pane opens)
+    const vw = $('#viewerWrap'), main = $('#main').getBoundingClientRect();
+    if (!W.on) { vw.style.flex = ''; return; }
+    if (getComputedStyle($('#main')).flexDirection === 'column') { vw.style.flex = `0 0 ${f * 100}%`; return; }
+    vw.style.flex = `0 0 ${Math.round((main.right - vw.getBoundingClientRect().left - 12) * f)}px`;
   }
   function refitPdf() { const v = ctx.viewer.currentScaleValue; if (S.doc && /auto|page/.test(String(v))) ctx.viewer.currentScaleValue = v; }
   splitter.addEventListener('pointerdown', e => {
@@ -515,24 +534,37 @@ export function setupWorkspace(ctx) {
   });
   splitter.addEventListener('dblclick', () => { S.settings.wsSplit = 0.5; applySplit(); refitPdf(); ctx.api.settingsSet({ wsSplit: 0.5 }); });
 
-  async function show(on) {
-    if (on && !proj() && !(await ensureProject())) { status('Open a PDF first: the workspace sits beside it.'); return; }
+  // the third pane: Notes (this PDF's highlights and notes), Canvas, Outline, Mind map, Review
+  async function show(on, mode) {
+    const m = mode || S.settings.wsMode || 'notes';
+    if (on && m !== 'notes' && !proj() && !(await ensureProject())) { status('Open a PDF first: the workspace sits beside it.'); return; }
     W.on = on;
     document.body.classList.toggle('ws-on', on);
     $('#workspace').classList.toggle('hidden', !on); splitter.classList.toggle('hidden', !on);
     $('#btnWorkspace').classList.toggle('on', on);
-    if (on) { ctx.showNotes(false); const v = wsData()?.views?.[ctx.device]; if (v) W.view = { ...v }; }
+    if (on) { const v = wsData()?.views?.[ctx.device]; if (v) W.view = { ...v }; }
     applySplit(); applyView();
-    if (on) setMode(S.settings.wsMode || 'canvas'); else render();
+    if (on) await setMode(m); else { render(); notesPane(false); }
     ctx.api.settingsSet({ workspace: on });
     setTimeout(refitPdf, 30);
     if (on && v0() && cardNotes().length) setTimeout(fitAll, 60);
   }
   const v0 = () => !wsData()?.views?.[ctx.device];
-  $('#btnWorkspace').onclick = () => show(!W.on);
+  const lastMode = () => S.settings.wsLastMode || 'canvas';
+  $('#btnWorkspace').onclick = () => (W.on && W.mode !== 'notes' ? show(false) : show(true, lastMode()));
+  function notesPane(on) {
+    const np = $('#notesPanel');
+    if (on) { if (np.parentElement !== $('#workspace')) $('#workspace').appendChild(np); np.classList.add('inWs'); ctx.renderNotes?.(); }
+    np.classList.toggle('hidden', !on);
+    $('#btnNotes').classList.toggle('on', on && W.on);
+    $('#btnWorkspace').classList.toggle('on', W.on && !on);
+  }
   $('#wsFit').onclick = () => (TREE.mode() === 'map' ? TREE.fit() : fitAll());
-  function setMode(m) {
-    TREE.setMode(m === 'review' ? 'canvas' : m); REV.show(m === 'review');
+  async function setMode(m) {
+    if (m !== 'notes' && !proj() && !(await ensureProject())) { status('Open a PDF first.'); return; }
+    W.mode = m; if (m !== 'notes') { S.settings.wsLastMode = m; ctx.api.settingsSet({ wsLastMode: m }); }
+    TREE.setMode(m === 'review' || m === 'notes' ? 'canvas' : m); REV.show(m === 'review'); notesPane(m === 'notes');
+    $('#wsBar').classList.toggle('notesMode', m === 'notes');
     canvas.classList.toggle('hidden', m !== 'canvas');
     document.querySelectorAll('#wsModes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
     $('#wsFit').classList.toggle('hidden', m === 'outline' || m === 'review');
@@ -540,7 +572,8 @@ export function setupWorkspace(ctx) {
     $('#wsZoom').classList.toggle('hidden', m !== 'canvas');
     ctx.api.settingsSet({ wsMode: m }); S.settings.wsMode = m;
     if (m === 'canvas') render();
-    if (m === 'review') canvas.classList.add('hidden');
+    if (m === 'review' || m === 'notes') canvas.classList.add('hidden');
+    render();
   }
   $('#wsTag').onchange = e => { W.tag = e.target.value || null; render(); TREE.render(); };
   document.querySelectorAll('#wsModes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -555,10 +588,10 @@ export function setupWorkspace(ctx) {
   };
   $('#wsAddNote').onclick = () => {
     if (TREE.mode() !== 'canvas') { const parent = TREE.parentForNew(); const n = newNote(parent ? { tree: { parent, o: 1e6 } } : {}); TREE.select(n.id); return; } const r = canvas.getBoundingClientRect(); const [x, y] = toPlane(r.left + r.width / 2, r.top + r.height / 3); addNoteAt(x - CARD_W / 2, y); };
-  addEventListener('resize', ctx.debounce(() => { refitPdf(); if (W.on) { drawEdges(); placeCardBar(); } }, 200));
+  addEventListener('resize', ctx.debounce(() => { applySplit(); refitPdf(); if (W.on) { drawEdges(); placeCardBar(); } }, 200));
 
   return {
-    show, render, addExcerpt, dragSource, reveal: id => { const n = noteById(id); if (n) { if (!W.on) show(true); if (TREE.mode() !== 'canvas') { TREE.select(n.id); return; } reveal(n); select(n.id); } },
+    show, render, addExcerpt, mode: () => (W.on ? W.mode : null), applySide: () => applySide(), applySplit: () => applySplit(), dragSource, reveal: id => { const n = noteById(id); if (n) { if (!W.on || W.mode === 'notes') show(true, lastMode()); if (TREE.mode() !== 'canvas') { TREE.select(n.id); return; } reveal(n); select(n.id); } },
     // the selected card, mind-map node or outline row, for the line to its passage
     cardFor: id => cardFor(id), isOn: () => W.on, selected: () => (!W.on ? null : TREE.mode() === 'canvas' ? W.sel : TREE.selected()),
     cardRect: id => { if (!W.on) return null; const el = TREE.mode() === 'canvas' ? cardEl(id) : TREE.elFor(id); return el ? el.getBoundingClientRect() : null; },

@@ -108,7 +108,7 @@ export function setupLiquid(ctx) {
 
   // =============== comments in the margin ===============
   const mcol = $('#marginCol');
-  const marginOn = () => S.settings?.marginNotes !== false;
+  const marginOn = () => S.settings?.marginNotes === true; // off unless chosen: in the margin, notes sit beside their page, far apart in a long book
   const commented = () => { const seen = new Set(); return S.annots.filter(a => a.note && ctx.listed(a) && !(a.group && seen.has(a.group)) && (seen.add(a.group || a.id), true)); };
   function marginWanted() { return !!S.doc && marginOn() && !F.on && commented().length > 0; }
   function syncMargin() {
