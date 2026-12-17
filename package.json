@@ -1,6 +1,6 @@
 {
   "name": "lex-reader-ios",
-  "version": "0.4.3",
+  "version": "0.13.0",
   "private": true,
   "description": "Lex Reader for iPhone and iPad (Capacitor wrapper around the Lex Reader web UI)",
   "scripts": {

@@ -13,7 +13,7 @@
     collins_law_dictionary_2e: 'Collins',
   };
   const DEFAULT_ORDER = ['advanced_law_lexicon_7e', 'blacks_law_dictionary_10e', 'oxford_dictionary_of_law_10e', 'collins_law_dictionary_2e'];
-  let settings = { recent: [], positions: {}, dictOrder: DEFAULT_ORDER, author: 'Reader', theme: 'light', sidebar: false, notesPanel: false };
+  let settings = { recent: [], positions: {}, dictOrder: DEFAULT_ORDER, author: 'Reader', theme: 'light' };
   let names = { docs: {}, folders: {} };
   let dict = null, dictError = null;
 
@@ -283,6 +283,16 @@
     onSaveAndClose() {},
     // iOS additions
     onOpenRequest(cb) { openListeners.push(cb); },
+    displayName,
+    async booksFolderChoose() {
+      const r = await L.pickFolder();
+      if (r.cancelled) return null;
+      names.folders[r.id] = r.name;
+      settings.books = { id: r.id, name: r.name }; saveSettings();
+      return settings.books;
+    },
+    async booksList(rel) { return (await L.folderList({ id: settings.books.id, rel: rel || '' })).items; },
+    booksDocId(rel) { return `f:${settings.books.id}/${rel}`; },
     docKey: name => backupKey(name),
     async pickPdfFiles() {
       const r = await L.pickPdfs();

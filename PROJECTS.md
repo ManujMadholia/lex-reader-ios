@@ -40,7 +40,28 @@ Setting `showPdfHighlights` (default `false`): the notes list shows only origin 
 - No shared index file: each app keeps its own list of known project files.
 - Project notes live only in the project file; highlights stay in each PDF's sidecar (a PDF in two projects shares its highlights).
 
+## Workspace (added Dec 2026, iPad 0.5.0; optional fields, old files stay valid)
+The split-view canvas beside the PDF (LiquidText / MarginNote style) is stored in the project file:
+- A project note that sits on the canvas has `"card": { "x": 120, "y": 80, "w": 260 }` (canvas units). Notes without `card` are list-only.
+- An excerpt card is an ordinary project note whose `links[0]` has `annotation` (the highlight in the PDF's sidecar) and `quote`.
+  Deleting the card keeps the highlight; the highlight shows a small link dot while a card points at it.
+- `"workspace": { "edges": [ { "id", "from": "<note id>", "to": "<note id>", "created" } ], "views": { "ios": { "x", "y", "z" }, "windows": {…} } }`.
+  `views` is each device's last pan and zoom. `"groups": [ { "id", "title", "created" } ]`; a card in a group has `card.g = "<group id>"`.
+- Outline / mind map (iPad 0.6.0): a note's place in the tree is `"tree": { "parent": "<note id>" | null, "o": <order among siblings> }`.
+  A canvas card without `tree` takes its parent from the canvas (iPad 0.7.1 / Windows 0.5.1): the oldest card it is linked to, else the first card of its group. Re-parenting in the map also moves the canvas link.
+  Notes without `tree` are top-level, oldest first. The project's Markdown note lists project notes as a nested list in this order.
+- A workspace always belongs to a project: opening it on a lone PDF makes a project named after the book.
+- Headings on the canvas (iPad 0.7.0 / Windows 0.5.0): a note with `"card": { …, "kind": "heading" }`; its `text` is the heading.
+  Dropping a card onto another card adds an edge between them (and the card joins that card's group, if any).
+- Settings, not in the project: `marginNotes` (false hides comments in the margin). Collapsed (folded) views are not saved.
+
 ## Markdown for the PKMS
 - Per book: `Reading Notes/<book>.md` (unchanged).
 - Per project: `Reading Notes/<Project name>.md` — project notes, then each document's highlights grouped by document, between the
   usual `lex-reader:start` / `lex-reader:end` markers.
+
+## Study (iPad 0.8.0 / Windows 0.6.0)
+- Review deck: a note in the deck has `"review": { "due": "<ISO time>", "ivl": <days>, "ease": 2.5, "reps": 0, "lapses": 0 }` (SM-2 style).
+- Chapters: a note with `"chapter": { "doc", "title", "page" }` stands for a chapter of a PDF's table of contents (outline and map only, no card).
+  An excerpt filed under one has `links[0].chapter = "<chapter note id>"`; its tree parent comes from that unless it has `tree` or a canvas link.
+- Tags: `#word` in a note's text. Settings: `autoExcerpt`, `chapterMap` (false = don't file by chapter).
