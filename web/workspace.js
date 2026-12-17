@@ -5,6 +5,7 @@
 
 import { setupTree } from './mindmap.js';
 import { setupReview } from './review.js';
+import { setupNotes } from './notes.js';
 const CARD_W = 260;
 const GPAD = 18, GHEAD = 30; // group frame padding and title height
 const ZMIN = 0.2, ZMAX = 2.5;
@@ -13,6 +14,7 @@ export function setupWorkspace(ctx) {
   const { S, $, esc, newId, now, status, COLORS } = ctx;
   const canvas = $('#wsCanvas'), plane = $('#wsPlane'), cardsEl = $('#wsCards'), edgesEl = $('#wsEdges'), bar = $('#wsCardBar');
   if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('ws-touch');
+  document.body.classList.add('dev-' + ctx.device);
   const W = { on: false, view: { x: 60, y: 40, z: 1 }, sel: null, selEdge: null, selGroup: null, editing: null };
   const groupsEl = $('#wsGroups');
 
@@ -135,7 +137,7 @@ export function setupWorkspace(ctx) {
   }
   function render() {
     if (!W.on) return;
-    TREE.render();
+    TREE.render(); if (W.mode === 'notes') NOTES.render();
     const ns = cardNotes();
     $('#wsTitle').textContent = proj() ? ctx.bookTitle(proj().name) : (S.info ? ctx.bookTitle(S.info.name) : 'Notes'); $('#wsTitle').title = proj()?.name || '';
     $('#wsSub').textContent = proj() ? `${ns.length} card${ns.length === 1 ? '' : 's'} · ${proj().documents.length} PDF${proj().documents.length === 1 ? '' : 's'}` : '';
@@ -292,7 +294,7 @@ export function setupWorkspace(ctx) {
     ta.addEventListener('blur', () => {
       W.editing = null;
       const v = ta.value.trim();
-      if (v !== (n.text || '')) { n.text = v; n.modified = now(); changed(); ctx.notesChanged?.(); }
+      if (v !== (n.text || '')) { n.text = v; n.modified = now(); changed(); ctx.notesChanged?.(); syncAnnot(n); }
       render();
     });
     ta.addEventListener('keydown', e => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) ta.blur(); });
@@ -320,6 +322,7 @@ export function setupWorkspace(ctx) {
     const [x, y] = at ? toPlane(at[0], at[1]).map((v, i) => v - (i ? 20 : CARD_W / 2)) : freeSpot();
     const n = { id: newId(), text: '', color: a.color, created: now(), modified: now(),
       links: [{ doc: d.id, page: a.page, annotation: a.id, quote: (a.text || '').slice(0, 2000) }], card: { x: Math.round(x), y: Math.round(y), w: CARD_W } };
+    if (a.note) n.text = a.note;
     const parent = TREE.parentForNew();
     if (parent) n.tree = { parent, o: p.notes.filter(x => x.tree?.parent === parent).length };
     else { const c = await chapterNoteFor(d, a.page); if (c) n.links[0].chapter = c.id; }
@@ -336,6 +339,24 @@ export function setupWorkspace(ctx) {
   }
   function toggleReview(n) { if (n.review) delete n.review; else n.review = { due: now(), ivl: 0, ease: 2.5, reps: 0, lapses: 0 }; n.modified = now(); changed(); REV.badge(); }
   const TREE = setupTree({ ...ctx, newNote: e => newNote(e), goToSource: n => goToSource(n), saveProject: ctx.saveProject, peek, fmtText, tagMatch, toggleReview });
+  // a card's comment is also its highlight's note, so the Notes list, the PDF and the Markdown note agree
+  function syncAnnot(n) { const id = n.links?.[0]?.annotation, a = id && S.annots.find(x => x.id === id); if (a && (a.note || '') !== (n.text || '')) ctx.setAnnotNote?.(a, n.text || ''); }
+  // a new card goes below the lowest card on the canvas (used when the canvas is not on screen)
+  function placeCard(n) {
+    const ns = cardNotes(); let x = 60, y = 40;
+    if (ns.length) { const low = ns.reduce((m, c) => (c.card.y > m.card.y ? c : m)); const el = cardEl(low.id); x = low.card.x; y = low.card.y + (el?.offsetHeight || 140) + 24; }
+    n.card = { x: Math.round(x), y: Math.round(y), w: CARD_W };
+  }
+  async function toCanvas(it) {
+    const p = await ensureProject(); if (!p) return null;
+    if (it.n) { if (!it.n.card) { placeCard(it.n); changed(); } return it.n; }
+    const a = it.a, d = ctx.currentDoc(); if (!d) return null;
+    const n = { id: newId(), text: a.note || '', color: a.color, created: now(), modified: now(), links: [{ doc: d.id, page: a.page, annotation: a.id, quote: (a.text || '').slice(0, 2000) }] };
+    const c = await chapterNoteFor(d, a.page); if (c) n.links[0].chapter = c.id;
+    placeCard(n); p.notes.push(n); changed(); ctx.redrawAll(); return n;
+  }
+  const NOTES = setupNotes({ ...ctx, fmtText, changed, renderCanvas: () => render(), goToSource: n => goToSource(n), ensureProject, placeCard, addExcerptOrCard: toCanvas,
+    showOnCanvas: async n => { await setMode('canvas'); render(); reveal(n); select(n.id); } });
   const REV = setupReview({ ...ctx, goToSource: n => goToSource(n), changed, fmtText, tagsOf });
   function addNoteAt(x, y, kind) {
     const p = proj(); if (!p) { status('Open a PDF or a project first.'); return; }
@@ -554,8 +575,8 @@ export function setupWorkspace(ctx) {
   $('#btnWorkspace').onclick = () => (W.on && W.mode !== 'notes' ? show(false) : show(true, lastMode()));
   function notesPane(on) {
     const np = $('#notesPanel');
-    if (on) { if (np.parentElement !== $('#workspace')) $('#workspace').appendChild(np); np.classList.add('inWs'); ctx.renderNotes?.(); }
-    np.classList.toggle('hidden', !on);
+    np.classList.add('hidden'); // the old panel is replaced by the shared notes list (notes.js)
+    NOTES.show(on);
     $('#btnNotes').classList.toggle('on', on && W.on);
     $('#btnWorkspace').classList.toggle('on', W.on && !on);
   }
@@ -591,7 +612,7 @@ export function setupWorkspace(ctx) {
   addEventListener('resize', ctx.debounce(() => { applySplit(); refitPdf(); if (W.on) { drawEdges(); placeCardBar(); } }, 200));
 
   return {
-    show, render, addExcerpt, mode: () => (W.on ? W.mode : null), applySide: () => applySide(), applySplit: () => applySplit(), dragSource, reveal: id => { const n = noteById(id); if (n) { if (!W.on || W.mode === 'notes') show(true, lastMode()); if (TREE.mode() !== 'canvas') { TREE.select(n.id); return; } reveal(n); select(n.id); } },
+    show, render, addExcerpt, renderNotes: () => NOTES.render(), markNotes: n => NOTES.markCurrent(n), mode: () => (W.on ? W.mode : null), applySide: () => applySide(), applySplit: () => applySplit(), dragSource, reveal: id => { const n = noteById(id); if (n) { if (!W.on || W.mode === 'notes') show(true, lastMode()); if (TREE.mode() !== 'canvas') { TREE.select(n.id); return; } reveal(n); select(n.id); } },
     // the selected card, mind-map node or outline row, for the line to its passage
     cardFor: id => cardFor(id), isOn: () => W.on, selected: () => (!W.on ? null : TREE.mode() === 'canvas' ? W.sel : TREE.selected()),
     cardRect: id => { if (!W.on) return null; const el = TREE.mode() === 'canvas' ? cardEl(id) : TREE.elFor(id); return el ? el.getBoundingClientRect() : null; },

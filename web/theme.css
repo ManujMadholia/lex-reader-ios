@@ -362,7 +362,7 @@ body.ws-touch #wsCardBar button { min-height: 40px; }
 #notesPanel.inWs .notesHead { position: sticky; top: 0; z-index: 2; background: var(--panel); }
 #wsBar.notesMode #wsAddNote, #wsBar.notesMode #wsAddHead, #wsBar.notesMode #wsFit, #wsBar.notesMode #wsZoom, #wsBar.notesMode #wsTag, #wsBar.notesMode #wsSub { display: none; }
 body.ws-on #notesPanel:not(.inWs) { display: none; }
-@media (max-width: 1099px) { #sideSplitter { display: none; } }
+@media (max-width: 1099px) { body.dev-ios #sideSplitter { display: none; } }
 
 #home { position: fixed; left: 0; right: 0; top: var(--tb, 52px); bottom: 0; z-index: 45; overflow: auto; background: var(--bg); }
 body.home-on #main, body.home-on #projectBar { visibility: hidden; }
@@ -391,3 +391,37 @@ body.home-on #main, body.home-on #projectBar { visibility: hidden; }
 .hrecent button { border: 1px solid var(--line); background: var(--card); padding: 6px 12px; border-radius: 10px; max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hfoot { margin-top: 30px; }
 body.home-on .pager, body.home-on #findBox, body.home-on #colorPick, body.home-on #btnHighlight, body.home-on #btnCollapse, body.home-on #btnWorkspace, body.home-on #btnNotes, body.home-on #btnSave, body.home-on #btnSidebar { visibility: hidden; }
+
+/* ---------- 0.10: one notes list that matches the canvas (notes.js); toolbar on one line ---------- */
+#toolbar { flex-wrap: nowrap !important; overflow: hidden; }
+#toolbar > * { flex-shrink: 0; }
+#toolbar #findBox { flex-shrink: 1; min-width: 0; }
+#toolbar .docTitle { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1250px) { #btnWorkspace span { display: none; } .docTitle { max-width: 16vw; } #findInput { width: 110px; } }
+@media (max-width: 1000px) { #findBox { display: none; } }
+#wsNotes { flex: 1; min-height: 0; overflow: auto; background: var(--canvas); }
+#wsNotes .nhead { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 14px 8px; display: flex; flex-direction: column; gap: 8px; }
+#wsNotes .nrow { display: flex; align-items: center; gap: 8px; }
+#wsNotes .nrow b { font-size: 15px; }
+#wsNotes .nrow .segs { flex: none; }
+#wsNotes .nfilter { flex: 1; min-width: 0; }
+#wsNotes .nincl { display: flex; align-items: center; gap: 6px; }
+#wsNotes .nlist { padding: 10px 14px 40px; display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+#wsNotes .nempty { padding: 20px 4px; line-height: 1.5; }
+#wsNotes .ndoc { margin: 10px 2px 0; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.nitem { position: relative; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 10px; padding: 10px 12px 6px; cursor: pointer; transition: box-shadow .15s; }
+.nitem:hover { box-shadow: var(--shadow); }
+.nitem.off { border-style: dashed; border-left-style: solid; }
+.nitem.current .npage { font-weight: 700; }
+.nitem.active { box-shadow: 0 0 0 2px var(--accent); }
+.nquote { font-family: Georgia, "Times New Roman", serif; font-size: 14.5px; line-height: 1.5; color: var(--quote); background: color-mix(in srgb, var(--c) 22%, transparent); border-radius: 6px; padding: 6px 8px; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.nquote.open { display: block; }
+.ntext { margin-top: 6px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; cursor: text; }
+.nitem.memo .ntext { margin-top: 0; font-size: 15px; }
+.ntext.empty { color: var(--muted); font-style: italic; }
+.nedit { width: 100%; margin-top: 6px; font: inherit; font-size: 14px; line-height: 1.45; resize: none; min-height: 3em; }
+.nfoot { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.nfoot button { font-size: 12.5px; padding: 2px 8px; color: var(--muted); background: none; border: none; }
+.nfoot button:hover { color: var(--accent); }
+.nfoot .npage { color: var(--accent); padding-left: 0; }
+.nitem.off .nfoot [data-a=tocanvas] { color: var(--accent); }

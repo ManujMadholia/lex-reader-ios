@@ -808,6 +808,7 @@ async function panelDefine(term) {
 
 // ---------------- notes panel ----------------
 function renderNotes() {
+  if (WS?.mode?.() === 'notes') WS.renderNotes();
   const list = $('#notesList');
   const f = $('#notesFilter').value.trim().toLowerCase();
   const seenGroups = new Set();
@@ -867,6 +868,7 @@ function editNoteInCard(card, a) {
   ta.onkeydown = e => { if (e.key === 'Escape') { ta.value = a.note || ''; ta.blur(); } if (e.key === 'Enter' && e.ctrlKey) ta.blur(); };
 }
 function markCurrentNotes(n) {
+  WS?.markNotes?.(n);
   document.querySelectorAll('.pgHead').forEach(h => h.classList.toggle('current', +h.dataset.page === n));
   if ($('#notesPanel').matches(':hover')) return;
   const h = document.querySelector(`.pgHead[data-page="${n}"]`);
@@ -1015,7 +1017,7 @@ function updateTitle() {
 // the ⋯ menu: secondary commands (dictionary, zoom, rotate, dark mode, notes repository)
 function showMenu(on) {
   const m = $('#moreMenu'); m.classList.toggle('hidden', !on); $('#btnMore').classList.toggle('on', on);
-  if (on) { const r = $('#btnMore').getBoundingClientRect(); m.style.top = r.bottom + 6 + 'px'; m.style.right = Math.max(8, innerWidth - r.right) + 'px'; }
+  if (on) { const r = $('#btnMore').getBoundingClientRect(); m.style.top = r.bottom + 6 + 'px'; m.style.right = 'auto'; const w = m.offsetWidth; m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px'; m.style.maxHeight = (innerHeight - r.bottom - 16) + 'px'; m.style.overflowY = 'auto'; }
 }
 $('#btnMore').onclick = () => showMenu($('#moreMenu').classList.contains('hidden'));
 $('#moreMenu').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('.mrow')) showMenu(false); });
@@ -1419,6 +1421,8 @@ function renderRecent() {
 // ---------------- workspace (split view with a canvas of excerpts and notes; see workspace.js) ----------------
 const { setupWorkspace } = await import('./workspace.js');
 WS = setupWorkspace({
+  listed: a => listed(a), deleteAnnot: a => deleteAnnot(a),
+  setAnnotNote(a, v) { const grp = a.group ? S.annots.filter(x => x.group === a.group) : [a]; grp.forEach(x => { x.note = v; changed(x); }); touch(grp.map(x => x.page)); },
   renderNotes: () => renderNotes(),
   savePath: n => n,
   bookTitle,
