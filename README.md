@@ -35,3 +35,8 @@ Capacitor's CLI needs Node 24+.
 - Google Drive's Files provider usually does not let apps pick whole folders, so a vault or books folder on Google Drive may be greyed out. Single PDFs from Drive work. For the notes repository use a folder Obsidian on iOS can also open (iCloud Drive/Obsidian or On My iPhone/Obsidian).
 - Whether Google Drive accepts in-place writes from other apps varies by Drive app version: try Save on a copy of a PDF first and check the highlights show in another app.
 - No EPUB yet; highlights only (no ink/underline/text boxes), as on Windows.
+
+## Margin notes (0.14.0)
+Books with a blank right side get their notes there, joined to the passage and saved as PDF annotations (`web/margin.js`, format in `PROJECTS.md`).
+The app ships a patched pdf.js worker made by `scripts/patch-worker.mjs` during `npm run build:web`; the build stops if a pdf.js update moves the patched code.
+Test: put a copy of such a book at `tests/tmp/book.pdf`, then `npm run build:web`, `node tests/serve.mjs` and `node tests/margin-notes.mjs`.

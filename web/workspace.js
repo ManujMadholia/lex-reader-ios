@@ -341,6 +341,11 @@ export function setupWorkspace(ctx) {
   const TREE = setupTree({ ...ctx, newNote: e => newNote(e), goToSource: n => goToSource(n), saveProject: ctx.saveProject, peek, fmtText, tagMatch, toggleReview });
   // a card's comment is also its highlight's note, so the Notes list, the PDF and the Markdown note agree
   function syncAnnot(n) { const id = n.links?.[0]?.annotation, a = id && S.annots.find(x => x.id === id); if (a && (a.note || '') !== (n.text || '')) ctx.setAnnotNote?.(a, n.text || ''); }
+  // the other way round: a note written on the page (margin note, highlight popup) shows on its card
+  function noteFromAnnot(id, v) {
+    const n = proj()?.notes.find(x => x.links?.[0]?.annotation === id); if (!n || (n.text || '') === v) return;
+    n.text = v; n.modified = now(); changed(); if (W.on) render();
+  }
   // a new card goes below the lowest card on the canvas (used when the canvas is not on screen)
   function placeCard(n) {
     const ns = cardNotes(); let x = 60, y = 40;
@@ -612,7 +617,7 @@ export function setupWorkspace(ctx) {
   addEventListener('resize', ctx.debounce(() => { applySplit(); refitPdf(); if (W.on) { drawEdges(); placeCardBar(); } }, 200));
 
   return {
-    show, render, addExcerpt, renderNotes: () => NOTES.render(), markNotes: n => NOTES.markCurrent(n), mode: () => (W.on ? W.mode : null), applySide: () => applySide(), applySplit: () => applySplit(), dragSource, reveal: id => { const n = noteById(id); if (n) { if (!W.on || W.mode === 'notes') show(true, lastMode()); if (TREE.mode() !== 'canvas') { TREE.select(n.id); return; } reveal(n); select(n.id); } },
+    show, render, addExcerpt, noteFromAnnot, renderNotes: () => NOTES.render(), markNotes: n => NOTES.markCurrent(n), mode: () => (W.on ? W.mode : null), applySide: () => applySide(), applySplit: () => applySplit(), dragSource, reveal: id => { const n = noteById(id); if (n) { if (!W.on || W.mode === 'notes') show(true, lastMode()); if (TREE.mode() !== 'canvas') { TREE.select(n.id); return; } reveal(n); select(n.id); } },
     // the selected card, mind-map node or outline row, for the line to its passage
     cardFor: id => cardFor(id), isOn: () => W.on, selected: () => (!W.on ? null : TREE.mode() === 'canvas' ? W.sel : TREE.selected()),
     cardRect: id => { if (!W.on) return null; const el = TREE.mode() === 'canvas' ? cardEl(id) : TREE.elFor(id); return el ? el.getBoundingClientRect() : null; },

@@ -65,3 +65,14 @@ The split-view canvas beside the PDF (LiquidText / MarginNote style) is stored i
 - Chapters: a note with `"chapter": { "doc", "title", "page" }` stands for a chapter of a PDF's table of contents (outline and map only, no card).
   An excerpt filed under one has `links[0].chapter = "<chapter note id>"`; its tree parent comes from that unless it has `tree` or a canvas link.
 - Tags: `#word` in a note's text. Settings: `autoExcerpt`, `chapterMap` (false = don't file by chapter).
+
+## Notes in the PDF's notes column (iPad 0.14.0 / Windows 0.12.0)
+For books with a blank right side. Shared code: `margin.js`; the PDF side is a patched pdf.js worker (`scripts/patch-worker.mjs`).
+- Sidecar: a highlight whose note sits in the column has `"mn": { "x", "w", "quote", "open"?, "y"? }` in PDF units. `quote` shows the
+  highlighted words in the box, `open` shows a long note in full, `y` is the top edge when the person moved it. `mnRef` = its object in the PDF.
+- In the PDF: the highlight has `/NM` = the annotation id and, with a margin note, its comment in `/Contents` and `/LXM true`. The note is a
+  FreeText annotation, `/IT /FreeTextCallout`, `/NM` = `<id>-note`, `/CL` = the line to the passage, `/Contents` = the full text (also when the box is shortened).
+- `/LXNote` on the FreeText: `H` highlight id, `Q` quote, `Ch` chapter path from the contents ("Part › Chapter"), `W` text as written, `Box`, `R` highlight
+  rectangles, `HC` colour, `Open`, `SQ`, `Pin`. A note can be exported from the PDF alone with id, quote, chapter and page.
+- Edits made in another PDF app win when the text or place differs from `W` / `Box`. A PDF opened without its sidecar gives the same ids back.
+- Setting `notesColumn` (false = new notes go to the popup as before).
