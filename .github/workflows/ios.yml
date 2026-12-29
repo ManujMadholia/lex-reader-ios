@@ -5,6 +5,12 @@
 name: iOS build
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac image to build on (try another when GitHub reports "not acquired")
+        type: choice
+        options: [macos-15-intel, macos-26-intel, macos-26, macos-15]
+        default: macos-15-intel
   push:
     branches: [main]
 
@@ -18,7 +24,7 @@ defaults:
 jobs:
   build:
     # Intel Macs: the arm64 macOS runners were never assigned to this repository (Dec 2026). The image carries Xcode 26.
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -62,13 +68,14 @@ jobs:
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest LexReader-unsigned.ipa --title "Lex Reader iOS (latest build)" \
             --notes "Build $BUILD_NUMBER from ${GITHUB_SHA::7}. Install with SideStore or Sideloadly (see README)." --prerelease
-      - name: Publish a branch build on the "preview" release (manual runs on other branches)
+      - name: Publish a branch build on its own "preview-<branch>" release (manual runs on other branches)
         if: github.ref != 'refs/heads/main' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete preview --yes --cleanup-tag || true
-          gh release create preview LexReader-unsigned.ipa --target "$GITHUB_SHA" --title "Lex Reader iOS (preview: ${GITHUB_REF_NAME})" \
+          TAG="preview-${GITHUB_REF_NAME##*/}"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" LexReader-unsigned.ipa --target "$GITHUB_SHA" --title "Lex Reader iOS (preview: ${GITHUB_REF_NAME})" \
             --notes "Build $BUILD_NUMBER from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. Not merged yet." --prerelease
 
       - name: Signed build to TestFlight

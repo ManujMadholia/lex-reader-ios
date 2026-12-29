@@ -10,7 +10,8 @@ import SQLite3
 // - LexFilesPlugin gives the web UI (the same UI as the Windows app) access to:
 //   PDFs picked in the Files app (Google Drive, iCloud, On My iPhone) through security-scoped bookmarks,
 //   folders (books folder, notes repository), the notes sidecars, appending saved highlights to a PDF,
-//   and the law dictionary SQLite file (copied once into the app; never bundled).
+//   and the law dictionary SQLite file (added to the finished .ipa by scripts/add-dictionaries.py, never
+//   committed here; the person can also pick another file, which is copied into the app).
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
@@ -65,6 +66,7 @@ struct LexRegistry: Codable {
     var docs: [String: LexItem] = [:]
     var folders: [String: LexItem] = [:]
     var dict: LexItem?
+    var dictPicked: Bool?   // true when the person chose a file since the dictionaries were built in (0.15.0)
 }
 
 @objc(LexFilesPlugin)
@@ -87,6 +89,7 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
         CAPPluginMethod(name: "folderWriteText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appRead", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appWrite", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "useBuiltinDictionary", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "dictInfo", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "dictQuery", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "exportText", returnType: CAPPluginReturnPromise),
@@ -113,6 +116,12 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
     }
     private var registryFile: URL { supportDir.appendingPathComponent("registry.json") }
     private var dictFile: URL { supportDir.appendingPathComponent("law_dictionaries.sqlite") }
+    private var builtinDict: URL? { Bundle.main.url(forResource: "law_dictionaries", withExtension: "sqlite") }
+    /// The built-in dictionaries, unless the person picked a file of their own that is still in the app.
+    private var usesBuiltin: Bool {
+        guard builtinDict != nil else { return false }
+        return !(registry.dictPicked == true && FileManager.default.fileExists(atPath: dictFile.path))
+    }
 
     @objc override public func load() {
         if let d = try? Data(contentsOf: registryFile), let r = try? JSONDecoder().decode(LexRegistry.self, from: d) { registry = r }
@@ -296,8 +305,10 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
                     _ = u.startAccessingSecurityScopedResource()
                     self.registry.dict = try self.makeItem(u)
                     self.active["dict"] = u
-                    self.saveRegistry()
                     try self.copyDictionary(from: u, force: true)
+                    self.registry.dictPicked = true
+                    self.saveRegistry()
+                    self.closeDb()
                     call.resolve(self.dictInfoDict())
                 case "export":
                     call.resolve(["name": urls.first?.lastPathComponent ?? ""])
@@ -545,13 +556,17 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
         }
     }
 
-    // MARK: dictionary (the user's own law_dictionaries.sqlite, copied into the app; never bundled)
+    // MARK: dictionary (built in, or the user's own law_dictionaries.sqlite copied into the app)
+
+    private func closeDb() {
+        if db != nil { sqlite3_close(db); db = nil }
+    }
 
     private func copyDictionary(from src: URL, force: Bool) throws {
         try coordinatedRead(src)
         let s = try attrs(src)
         if !force, let c = try? attrs(dictFile), c.size == s.size, c.mtime >= s.mtime { return }
-        if db != nil { sqlite3_close(db); db = nil }
+        closeDb()
         let tmp = supportDir.appendingPathComponent("law_dictionaries.sqlite.part")
         try? FileManager.default.removeItem(at: tmp)
         var err: NSError?
@@ -573,17 +588,20 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
     private func openDb() {
         if db != nil { return }
         dbError = nil
-        guard FileManager.default.fileExists(atPath: dictFile.path) else {
+        let file = usesBuiltin ? (builtinDict ?? dictFile) : dictFile
+        guard FileManager.default.fileExists(atPath: file.path) else {
             dbError = "No dictionary yet. Choose law_dictionaries.sqlite (for example from Google Drive in the Files app)."
             return
         }
         var h: OpaquePointer?
-        if sqlite3_open_v2(dictFile.path, &h, SQLITE_OPEN_READONLY, nil) != SQLITE_OK {
+        if sqlite3_open_v2(file.path, &h, SQLITE_OPEN_READONLY, nil) != SQLITE_OK {
             dbError = "Could not open the dictionary: " + String(cString: sqlite3_errmsg(h))
             sqlite3_close(h)
             return
         }
         db = h
+        // The copy that versions before 0.15.0 made of the Drive file is no longer read; free its 136 MB.
+        if usesBuiltin { try? FileManager.default.removeItem(at: dictFile) }
     }
 
     private func dictInfoDict() -> [String: Any] {
@@ -591,7 +609,8 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
         guard db != nil else { return ["error": dbError ?? "Dictionary not loaded"] }
         do {
             let rows = try query("SELECT count(*) AS n FROM entries", [])
-            return ["count": rows.first?["n"] ?? 0, "name": registry.dict?.name ?? "law_dictionaries.sqlite"]
+            return ["count": rows.first?["n"] ?? 0, "name": usesBuiltin ? "Built-in" : (registry.dict?.name ?? "law_dictionaries.sqlite"),
+                    "builtin": usesBuiltin, "hasBuiltin": builtinDict != nil]
         } catch {
             return ["error": "The dictionary file could not be read: " + error.localizedDescription]
         }
@@ -604,9 +623,18 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
     /// Re-copy the dictionary if the original (e.g. on Google Drive) changed since it was copied.
     @objc func refreshDictionary(_ call: CAPPluginCall) {
         io.async {
-            if let item = self.registry.dict, let src = try? self.resolve("dict", item) {
+            if !self.usesBuiltin, let item = self.registry.dict, let src = try? self.resolve("dict", item) {
                 try? self.copyDictionary(from: src, force: false)
             }
+            call.resolve(self.dictInfoDict())
+        }
+    }
+
+    @objc func useBuiltinDictionary(_ call: CAPPluginCall) {
+        io.async {
+            self.registry.dictPicked = false
+            self.saveRegistry()
+            self.closeDb()
             call.resolve(self.dictInfoDict())
         }
     }

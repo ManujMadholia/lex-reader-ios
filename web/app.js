@@ -792,8 +792,9 @@ async function chooseDict() {
 }
 function setDictStatus(dict, err) {
   S.dictOk = !!dict;
-  const txt = dict ? `Dictionary: ${dict.count.toLocaleString()} entries${dict.cached ? ' (local copy)' : ''}` : (err || 'Dictionary not loaded');
-  $('#dictStatus').innerHTML = `${esc(txt)} · <a href="#" id="dictChange">change file</a>`;
+  const txt = dict ? `${dict.builtin ? 'Built-in dictionaries' : 'Dictionary'}: ${dict.count.toLocaleString()} entries${dict.cached && !dict.builtin ? ' (local copy)' : ''}` : (err || 'Dictionary not loaded');
+  $('#dictStatus').innerHTML = `${esc(txt)} · <a href="#" id="dictChange">${dict?.builtin ? 'use another file' : 'change file'}</a>${dict?.hasBuiltin && !dict.builtin ? ' · <a href="#" id="dictBuiltin">use built-in</a>' : ''}`;
+  if ($('#dictBuiltin')) $('#dictBuiltin').onclick = async ev => { ev.preventDefault(); const r = await api.dictBuiltin(); setDictStatus(r.dict, r.dictError); };
   $('#welcomeDict').innerHTML = esc(txt) + (dict ? '' : ' · <a href="#" id="dictChange2">choose law_dictionaries.sqlite</a>');
   for (const id of ['#dictChange', '#dictChange2']) { const a = $(id); if (a) a.onclick = ev => { ev.preventDefault(); chooseDict(); }; }
 }
@@ -1491,7 +1492,7 @@ $('#btnAutoExcerpt').onclick = () => { S.settings.autoExcerpt = !S.settings.auto
 $('#btnChapters').onclick = () => { S.settings.chapterMap = S.settings.chapterMap === false; api.settingsSet({ chapterMap: S.settings.chapterMap }); studyMenu(); status(S.settings.chapterMap ? 'New excerpts are filed under their chapter in the outline and mind map.' : 'New excerpts are no longer filed by chapter.'); };
 const { setupHome } = await import('./home.js');
 HOME = setupHome({
-  version: 'iPad 0.14.0',
+  version: 'iPad 0.15.0',
   $, esc, bookTitle, modal,
   hasDoc: () => !!S.doc,
   openPdf: () => chooseAndOpen(),

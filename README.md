@@ -13,7 +13,7 @@ The Windows Lex Reader (Electron + pdf.js) wrapped for iOS with Capacitor. The r
 - iPad with a keyboard: ⌘S, ⌘F, ⌘D, ⌘B, ⌘M work as Ctrl shortcuts do on Windows.
 
 ## Where things are kept on the iPhone
-- Dictionary: you pick `law_dictionaries.sqlite` once (e.g. from Google Drive). The app copies it into its own storage (about 136 MB, excluded from iCloud backup) and re-copies it when the Drive file changes. It is never bundled in the app.
+- Dictionary (0.15.0): the four law dictionaries are inside the app (about 125 MB), so lookup works at once and offline. "Use another file" in the Dictionary panel copies a different `law_dictionaries.sqlite` into the app; "use built-in" goes back.
 - Notes file (`<book>.pdf.notes.json`): next to the PDF when the PDF is in your connected books folder; otherwise inside the app (always also kept there as a backup).
 - Backup that survives deleting the app: every notes file and the settings are also copied to `.lexreader/` inside your notes repository (Obsidian/Logseq ignore dot folders). After a reinstall, choose the same repository and open the same PDF: highlights come back. Highlights saved into the PDF itself come back regardless.
 - Settings and a save log (`save-log.jsonl`, byte size before each PDF save) are in the app's Application Support folder.
@@ -22,6 +22,9 @@ The Windows Lex Reader (Electron + pdf.js) wrapped for iOS with Capacitor. The r
 GitHub Actions builds it on a GitHub-hosted Mac: `.github/workflows/ios.yml`.
 - Every run produces `LexReader-unsigned-ipa` (download from the run's Artifacts) for sideloading with Sideloadly/AltStore.
 - With the secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM_ID` set, it also signs the app and uploads it to TestFlight.
+
+The dictionaries are the owner's own books and are **never** committed or uploaded to GitHub. GitHub builds the app without them;
+`python3 scripts/add-dictionaries.py LexReader-unsigned.ipa law_dictionaries.sqlite LexReader.ipa` then adds them on your own computer, before signing.
 
 On a Mac instead: `npm ci && npm run sync`, then open `ios/App/App.xcodeproj` in Xcode 26+, choose your team and run.
 Capacitor's CLI needs Node 24+.

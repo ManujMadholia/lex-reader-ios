@@ -2,7 +2,15 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.pdf': 'application/pdf', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+// LEX_DICT=<law_dictionaries.sqlite> gives the mock plugin real dictionary lookups (Node 22+)
+const dict = process.env.LEX_DICT ? new (await import('node:sqlite')).DatabaseSync(process.env.LEX_DICT, { readOnly: true }) : null;
 http.createServer((req, res) => {
+  if (req.url === '/dict' && req.method === 'POST') {
+    let b = ''; req.on('data', d => { b += d; }); req.on('end', () => {
+      try { const { sql, params } = JSON.parse(b); const rows = dict ? dict.prepare(sql).all(...params) : []; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ rows })); }
+      catch (e) { res.writeHead(500); res.end(String(e)); }
+    }); return;
+  }
   let u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let f = u.startsWith('/tests/') ? path.join(root, u) : path.join(root, 'www', u === '/' ? 'index.html' : u);
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }

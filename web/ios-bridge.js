@@ -63,7 +63,7 @@
     return field ? `${field}:${phrase}` : phrase;
   }
   async function loadDict(info) {
-    if (info && !info.error && !info.cancelled) { dict = { path: info.name, cached: true, count: info.count }; dictError = null; }
+    if (info && !info.error && !info.cancelled) { dict = { path: info.name, cached: true, count: info.count, builtin: !!info.builtin, hasBuiltin: !!info.hasBuiltin }; dictError = null; }
     else if (info && info.error) { dict = null; dictError = info.error; }
   }
   async function search(text, fulltext = false) {
@@ -253,6 +253,7 @@
       try { await loadDict(await L.pickDictionary()); } catch (e) { dict = null; dictError = 'Could not copy the dictionary: ' + e.message; }
       return { dict, dictError };
     },
+    async dictBuiltin() { await loadDict(await L.useBuiltinDictionary()); return { dict, dictError }; },
     async dictReload() { await loadDict(await L.dictInfo()); return { dict, dictError }; },
     async confirm(opts) { return window.confirm(opts.message) ? 0 : 1; },
     setDirty() {},
