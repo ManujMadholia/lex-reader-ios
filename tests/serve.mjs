@@ -11,6 +11,9 @@ http.createServer((req, res) => {
     const html = fs.readFileSync(f, 'utf8').replace('<script src="ios-bridge.js">', '<script src="/tests/mock.js"></script><script src="ios-bridge.js">').replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
     res.writeHead(200, { 'content-type': ty }); return res.end(html);
   }
+  if (req.method === 'POST' && u.startsWith('/tests/tmp/')) { // the app's append-only save
+    let b = ''; req.on('data', d => { b += d; }); req.on('end', () => { if (fs.statSync(f).size !== +new URL(req.url, 'http://x').searchParams.get('expect')) { res.writeHead(409); return res.end(); } fs.appendFileSync(f, Buffer.from(b, 'base64')); res.end('ok'); }); return;
+  }
   const size = fs.statSync(f).size; const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
   if (m) { const s = +m[1], e = m[2] ? +m[2] : size - 1; res.writeHead(206, { 'content-type': ty, 'content-range': `bytes ${s}-${e}/${size}`, 'content-length': e - s + 1 }); return fs.createReadStream(f, { start: s, end: e }).pipe(res); }
   res.writeHead(200, { 'content-type': ty, 'content-length': size }); if (req.method === 'HEAD') return res.end(); fs.createReadStream(f).pipe(res);

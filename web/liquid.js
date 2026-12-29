@@ -235,6 +235,8 @@ export function setupLiquid(ctx) {
           g.fillRect(Math.min(p[0], p[2]), Math.min(p[1], p[3]) - f0 * c.height, Math.abs(p[2] - p[0]), Math.abs(p[3] - p[1]));
         }
       }
+      g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+      ctx.MN?.()?.paint(g, vp, n, f0 * c.height, (await S.doc.getPage(n)).view);
     } catch (e) { delete el.dataset.painted; }
   }
   function foldLabel(a, b) {
@@ -312,6 +314,7 @@ export function setupLiquid(ctx) {
     for (const a of hs) {
       const s = await sizeOf(a.page);
       const ys = a.rects.flatMap(r => [r[1], r[3]]);
+      const box = a.mn && ctx.MN?.()?.layout(a.page, (await S.doc.getPage(a.page)).view).find(x => x.a === a)?.box; if (box) ys.push(box[1], box[3]); // its note in the notes column stays whole
       // PDF y runs up from the bottom; rotation is ignored here (rare in practice)
       const top = 1 - Math.max(...ys) / s.h, bot = 1 - Math.min(...ys) / s.h;
       keep.push([a.page - 1 + Math.max(0, top - 0.018), a.page - 1 + Math.min(1, bot + 0.018)]);

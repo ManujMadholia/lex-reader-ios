@@ -5,13 +5,14 @@ const BASE = new URL('./', location.href).href;
 globalThis.pdfjsLib = pdfjsLib;
 const { EventBus, PDFViewer, PDFLinkService, PDFFindController, LinkTarget } = await import('./pdfjs/web/pdf_viewer.mjs');
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = BASE + 'pdfjs/build/pdf.worker.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.lex.mjs';
 const api = window.api;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLORS = ['#fff176', '#a5d6a7', '#90caf9', '#f8bbd0', '#ffcc80'];
 const EDITOR_PREFIX = 'pdfjs_internal_editor_';
 let LX = null; // collapse, link lines, margin comments (liquid.js)
+let MN = null; // notes in the PDF's own notes column (margin.js)
 let HOME = null; // projects home (home.js)
 let WS = null; // workspace (set up near the end, see workspace.js)
 
@@ -113,7 +114,7 @@ async function openFile(path, { keepView = false, page = null } = {}) {
     S.sidecarFile = r.file || null;
   }
   viewer.setDocument(doc);
-  LX?.docChanged();
+  LX?.docChanged(); MN?.docChanged();
   linkService.setDocument(doc, null);
   $('#welcome').classList.add('hidden'); HOME?.hide();
   $('#pageCount').textContent = '/ ' + doc.numPages;
@@ -394,13 +395,13 @@ const writeSidecar = debounce(async () => {
   if (!S.path) return;
   const data = {
     app: 'Lex Reader', format: 1, pdf: S.info?.name, pdfSize: S.info?.size, updated: new Date().toISOString(),
-    annotations: S.annots.map(({ synced, assumeSynced, ...a }) => a), removed: S.removed,
+    annotations: S.annots.map(({ synced, assumeSynced, _mn, ...a }) => a), removed: S.removed,
   };
   try { const r = await api.notesWrite(S.path, data); S.sidecarFile = r.file; } catch (e) { status('Could not write notes file: ' + e.message); }
   syncRepo();
 }, 400);
 function touch(pages) {
-  [...new Set(pages)].forEach(drawOverlay);
+  [...new Set(pages)].forEach(n => { MN?.check(n); drawOverlay(n); });
   LX?.annotsChanged();
   renderNotes(); updateDirty(); writeSidecar();
 }
@@ -452,6 +453,7 @@ function deleteAnnot(a) {
   const group = a.group ? S.annots.filter(x => x.group === a.group) : [a];
   for (const x of group) {
     if (x.pdfRef) S.removed.push({ pdfRef: x.pdfRef, popupRef: x.popupRef || '', page: x.page });
+    if (x.mnRef) S.removed.push({ pdfRef: x.mnRef, popupRef: '', page: x.page });
     S.annots = S.annots.filter(y => y !== x);
   }
   hidePop();
@@ -462,6 +464,7 @@ function deleteAnnot(a) {
 function drawOverlay(n) {
   const pv = pageViewOf(n);
   if (!pv?.div || !pv.viewport) return;
+  MN?.draw(n);
   let layer = pv.div.querySelector(':scope > .hl-layer');
   const list = annotsOnPage(n);
   if (!list.length) { layer?.remove(); return; }
@@ -478,7 +481,7 @@ function drawOverlay(n) {
       const x = Math.min(v[0], v[2]) / vp.width * 100, y = Math.min(v[1], v[3]) / vp.height * 100;
       const w = Math.abs(v[2] - v[0]) / vp.width * 100, h = Math.abs(v[3] - v[1]) / vp.height * 100;
       html += `<div class="hl${inPdf ? ' saved' : ''}${i === 0 && WS?.cardFor(a.id) ? ' linked' : ''}" data-id="${a.id}" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%;background:${a.color}"></div>`;
-      if (i === 0 && a.note) html += `<div class="notepin" title="${esc(a.note.slice(0, 200))}" style="left:${x + w}%;top:${y}%"></div>`;
+      if (i === 0 && a.note && !a.mn) html += `<div class="notepin" title="${esc(a.note.slice(0, 200))}" style="left:${x + w}%;top:${y}%"></div>`;
     });
   }
   layer.innerHTML = html;
@@ -521,7 +524,8 @@ async function scanPage(n) {
     const mine = annotsOnPage(n);
     let items = null, changedAny = false;
     for (const a of mine) {
-      let h = a.pdfRef && hls.find(x => x.id === a.pdfRef && !claimed.has(x.id) && rectsMatch(quadsToRects(x.quadPoints), a.rects));
+      let h = hls.find(x => x.lxNM && x.lxNM === a.id && !claimed.has(x.id) && !removedRefs.has(x.id) && rectsMatch(quadsToRects(x.quadPoints), a.rects));
+      if (!h) h = a.pdfRef && hls.find(x => x.id === a.pdfRef && !claimed.has(x.id) && rectsMatch(quadsToRects(x.quadPoints), a.rects));
       if (!h) h = hls.find(x => !claimed.has(x.id) && !removedRefs.has(x.id) && rectsMatch(quadsToRects(x.quadPoints), a.rects));
       if (h) {
         claimed.add(h.id);
@@ -538,14 +542,16 @@ async function scanPage(n) {
       // a highlight Lex Reader wrote into the PDF carries the author "<name> · Lex Reader" (shared format, PROJECTS.md)
       const t = h.titleObj?.str || '', ours = /Lex Reader\s*$/.test(t);
       S.annots.push({
-        id: newId(), page: n, rects, color: rgbToHex(h.color || [255, 255, 0]), text: textUnderRects(items, rects),
+        id: h.lxNM && !S.annots.some(x => x.id === h.lxNM) ? h.lxNM : newId(), page: n, rects, color: rgbToHex(h.color || [255, 255, 0]), text: textUnderRects(items, rects),
         note: h.contentsObj?.str || '', author: t.replace(/\s*·?\s*Lex Reader\s*$/, ''), created: new Date().toISOString(), modified: h.modificationDate || '',
         pdfRef: h.id, popupRef: h.popupRef || null, synced: true, imported: !ours, origin: ours ? 'app' : 'pdf',
       });
       changedAny = true;
     }
-    S.removed = S.removed.filter(r => r.page !== n || hls.some(h => h.id === r.pdfRef));
+    if (MN?.read(n, anns, page.view)) changedAny = true;
+    S.removed = S.removed.filter(r => r.page !== n || anns.some(h => h.id === r.pdfRef));
     S.scanned.add(n);
+    MN?.check(n);
     drawOverlay(n);
     if (changedAny) writeSidecar();
     notesChanged();
@@ -570,6 +576,7 @@ function startBackgroundScan(token) {
 
 // ---------------- save into the PDF ----------------
 async function saveToPdf() {
+  MN?.finish();
   if (!S.doc || !hasUnsaved()) return true;
   busy('Writing highlights into the PDF…');
   try {
@@ -583,6 +590,7 @@ async function saveToPdf() {
     for (const a of S.annots) {
       if (a.synced) continue;
       if (a.pdfRef) put({ id: a.pdfRef, deleted: true, pageIndex: a.page - 1, popupRef: a.popupRef || '' });
+      if (a.mnRef) put({ id: a.mnRef, deleted: true, pageIndex: a.page - 1, popupRef: '' });
       const page = await S.doc.getPage(a.page);
       const view = page.view;
       const ur = [Math.min(...a.rects.map(r => r[0])), Math.min(...a.rects.map(r => r[1])), Math.max(...a.rects.map(r => r[2])), Math.max(...a.rects.map(r => r[3]))];
@@ -593,8 +601,10 @@ async function saveToPdf() {
         outlines: a.rects.map(r => [r[0], r[1], r[2], r[1], r[2], r[3], r[0], r[3]]),
         user: (a.author || S.settings.author || 'Reader') + ' · Lex Reader',
       };
-      if (a.note) v.popup = { contents: a.note, deleted: false, rect: [view[2] + 1, ur[3] - 100, view[2] + 181, ur[3]] };
+      v.lx = { nm: a.id, margin: !!a.mn, contents: a.mn ? a.note || '' : '' };
+      if (a.note && !a.mn) v.popup = { contents: a.note, deleted: false, rect: [view[2] + 1, ur[3] - 100, view[2] + 181, ur[3]] };
       put(v);
+      const box = a.mn && await MN.serialize(a, v.user); if (box) put(box);
     }
     const out = await S.doc.saveDocument();
     const size = S.info.size;
@@ -636,6 +646,7 @@ const PI = {
   define: '<svg viewBox="0 0 24 24"><path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5v13c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z"/><path d="M12 6v13"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M5 15V5.5A1.5 1.5 0 0 1 6.5 4H15"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/></svg>',
+  margin: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12.5 4v16M15 8.5h3M15 12h3M6 8.5h4"/></svg>',
   canvas: '<svg viewBox="0 0 24 24"><circle cx="7" cy="8" r="2.5"/><circle cx="17" cy="16" r="2.5"/><path d="m9 9.5 6 5"/></svg>',
 };
 function swatches(cur) { return COLORS.map(c => `<span class="swatch${c === cur ? ' sel' : ''}" data-color="${c}" style="background:${c}"></span>`).join(''); }
@@ -651,7 +662,7 @@ function showSelectionPop() {
   const rect = sel.getRangeAt(0).getBoundingClientRect();
   popState = { kind: 'sel', text };
   const short = wordCount(text) <= 4 && text.length < 60;
-  pop.innerHTML = `<div class="pbar"><button class="excerpt" title="Tap to put it on the workspace, or drag it there">${PI.excerpt}<span>Excerpt</span></button><span class="pdiv"></span><span class="pswatches">${swatches(null)}</span><span class="pdiv"></span><button data-act="note" title="Highlight and add a note">${PI.note}<span>Note</span></button><button data-act="define" title="Look it up in the dictionaries">${PI.define}<span>Define</span></button><button data-act="copy" title="Copy">${PI.copy}</button></div>
+  pop.innerHTML = `<div class="pbar"><button class="excerpt" title="Tap to put it on the workspace, or drag it there">${PI.excerpt}<span>Excerpt</span></button><span class="pdiv"></span><span class="pswatches">${swatches(null)}</span><span class="pdiv"></span><button data-act="note" title="${MN?.ready() ? 'Highlight, and write a note beside it in the notes column' : 'Highlight and add a note'}">${PI.note}<span>Note</span></button>${MN?.ready() ? `<button data-act="snippet" title="Highlight, and put these words in the notes column">${PI.margin}<span>Snippet</span></button>` : ''}<button data-act="define" title="Look it up in the dictionaries">${PI.define}<span>Define</span></button><button data-act="copy" title="Copy">${PI.copy}</button></div>
     <div class="pbody">${short ? '<div class="muted small" style="padding-top:8px">Looking up…</div>' : ''}</div>`;
   pop.querySelector('.pbody').classList.toggle('hidden', !short);
   placePop(rect);
@@ -668,11 +679,15 @@ function wirePopBar(text, annot) {
     const act = b.dataset.act;
     if (act === 'copy') { api.copy(text); status('Copied'); hidePop(); }
     if (act === 'define') { const body = pop.querySelector('.pbody'); body.classList.remove('hidden'); defineInto(body, cleanTerm(text)); }
-    if (act === 'note') { const a = annot || createFromSelection(S.color); if (a) showAnnotPop(a, true); }
+    if (act === 'note') { const a = annot || createFromSelection(S.color); if (a) newNote(a); }
+    if (act === 'snippet') { const a = createFromSelection(S.color); hidePop(); if (a) MN.add(a, { quote: true }); }
+    if (act === 'tomargin' && annot) { hidePop(); if (annot.mn) MN.toNote(annot); else MN.add(annot); }
     if (act === 'delete' && annot) deleteAnnot(annot);
     if (act === 'goto' && annot) goToAnnot(annot);
   });
 }
+// a new note is written in the PDF's own notes column when it has one, otherwise in the popup
+function newNote(a) { if (MN?.ready()) { hidePop(); MN.add(a, { write: true }); } else showAnnotPop(a, true); }
 function annotScreenRect(a) {
   const el = document.querySelector(`.hl[data-id="${a.id}"]`);
   return el ? el.getBoundingClientRect() : container.getBoundingClientRect();
@@ -680,7 +695,7 @@ function annotScreenRect(a) {
 function showAnnotPop(a, focusNote) {
   popState = { kind: 'annot', id: a.id };
   const card = WS.cardFor(a.id);
-  pop.innerHTML = `<div class="pbar">${card ? `<button class="oncanvas" title="Show its card on the workspace">${PI.canvas}<span>On workspace</span></button>` : `<button class="excerpt" title="Tap to put it on the workspace, or drag it there">${PI.excerpt}<span>Excerpt</span></button>`}<span class="pdiv"></span><span class="pswatches">${swatches(a.color)}</span><span class="pdiv"></span><button data-act="define" title="Look it up in the dictionaries">${PI.define}</button><button data-act="copy" title="Copy">${PI.copy}</button><span class="grow"></span><button data-act="delete" class="danger" title="Delete highlight">${PI.trash}</button></div>
+  pop.innerHTML = `<div class="pbar">${card ? `<button class="oncanvas" title="Show its card on the workspace">${PI.canvas}<span>On workspace</span></button>` : `<button class="excerpt" title="Tap to put it on the workspace, or drag it there">${PI.excerpt}<span>Excerpt</span></button>`}<span class="pdiv"></span><span class="pswatches">${swatches(a.color)}</span><span class="pdiv"></span>${a.mn || MN?.ready() ? `<button data-act="tomargin" title="${a.mn ? 'Go to its note in the notes column' : 'Put it in the notes column'}">${PI.margin}<span>${a.mn ? 'Go to note' : 'To margin'}</span></button>` : ''}<button data-act="define" title="Look it up in the dictionaries">${PI.define}</button><button data-act="copy" title="Copy">${PI.copy}</button><span class="grow"></span><button data-act="delete" class="danger" title="Delete highlight">${PI.trash}</button></div>
     <div class="pbody">${a.text ? `<div class="muted small" style="margin-top:8px">“${esc(a.text.slice(0, 300))}${a.text.length > 300 ? '…' : ''}”</div>` : ''}
     <textarea placeholder="Add a note…">${esc(a.note || '')}</textarea><div class="muted small">Page ${a.page}${a.author ? ' · ' + esc(a.author) : ''}</div><div class="defBox"></div></div>`;
   placePop(annotScreenRect(a));
@@ -692,7 +707,7 @@ function showAnnotPop(a, focusNote) {
     const v = ta.value.trim();
     if (v === (a.note || '')) return;
     const grp = a.group ? S.annots.filter(x => x.group === a.group) : [a];
-    grp.forEach(x => { x.note = v; changed(x); });
+    grp.forEach(x => { x.note = v; changed(x); }); WS?.noteFromAnnot?.(a.id, v);
     touch(grp.map(x => x.page));
   };
   ta.addEventListener('input', debounce(commit, 500));
@@ -1076,7 +1091,7 @@ container.addEventListener('mouseup', e => {
     const moved = downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4;
     if (moved) return;
     const a = hitTest(e);
-    if (a) showAnnotPop(a); else { if (popState) hidePop(); closeOverlays(); }
+    if (a?.mn) { hidePop(); MN.toNote(a); } else if (a) showAnnotPop(a); else { if (popState) hidePop(); closeOverlays(); }
   }, 10);
 });
 // touch: a long-press selection fires no mouseup, so show the popup once the selection stops changing
@@ -1145,7 +1160,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { hidePop(); getSelection().removeAllRanges(); return; }
   if (!S.doc) return;
   if (k === 'h' && !getSelection().isCollapsed) { e.preventDefault(); createFromSelection(S.color); hidePop(); return; }
-  if (k === 'n' && !getSelection().isCollapsed) { e.preventDefault(); const a = createFromSelection(S.color); if (a) showAnnotPop(a, true); return; }
+  if (k === 'n' && !getSelection().isCollapsed) { e.preventDefault(); const a = createFromSelection(S.color); if (a) newNote(a); return; }
   if (k === 'r' && !e.ctrlKey) { viewer.pagesRotation = (viewer.pagesRotation + 90) % 360; return; }
   if (e.key === 'Home' && !e.ctrlKey) { viewer.currentPageNumber = 1; e.preventDefault(); return; }
   if (e.key === 'End' && !e.ctrlKey) { viewer.currentPageNumber = S.doc.numPages; e.preventDefault(); return; }
@@ -1476,7 +1491,7 @@ $('#btnAutoExcerpt').onclick = () => { S.settings.autoExcerpt = !S.settings.auto
 $('#btnChapters').onclick = () => { S.settings.chapterMap = S.settings.chapterMap === false; api.settingsSet({ chapterMap: S.settings.chapterMap }); studyMenu(); status(S.settings.chapterMap ? 'New excerpts are filed under their chapter in the outline and mind map.' : 'New excerpts are no longer filed by chapter.'); };
 const { setupHome } = await import('./home.js');
 HOME = setupHome({
-  version: 'iPad 0.13.0',
+  version: 'iPad 0.14.0',
   $, esc, bookTitle, modal,
   hasDoc: () => !!S.doc,
   openPdf: () => chooseAndOpen(),
@@ -1494,9 +1509,14 @@ HOME = setupHome({
   openRecent: path => openFile(path),
   tips: 'Press and hold a word to select it: its legal meaning appears below. Pinch the page vertically to collapse it.',
 });
+const { setupMargin } = await import('./margin.js');
+MN = setupMargin({
+  S, $, esc, viewer, pdfjsLib, api, status, newId, changed, touch, hidePop, showAnnotPop: a => showAnnotPop(a), save: () => saveToPdf(),
+  setNote(a, v) { const grp = a.group ? S.annots.filter(x => x.group === a.group) : [a]; grp.forEach(x => { x.note = v; changed(x); }); WS?.noteFromAnnot?.(a.id, v); touch(grp.map(x => x.page)); },
+});
 const { setupLiquid } = await import('./liquid.js');
 LX = setupLiquid({
-  S, $, esc, viewer, api, status, WS: () => WS, createFromSelection, hidePop, showAnnotPop, pageViewOf, listed,
+  S, $, esc, viewer, api, status, WS: () => WS, createFromSelection, hidePop, showAnnotPop, pageViewOf, MN: () => MN, listed,
   isOpenDoc: id => !!S.path && projDocOf(S.path)?.id === id,
   docName: id => S.project?.documents.find(d => d.id === id)?.name && bookTitle(S.project.documents.find(d => d.id === id).name),
 });
@@ -1521,4 +1541,4 @@ if (init.file) {
 } else HOME.show();
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
 if (S.settings.workspace !== false && innerWidth >= 900) WS.show(true, S.project ? (S.settings.wsMode || 'notes') : 'notes');
-window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects, touch, get LX() { return LX; }, get HOME() { return HOME; }, get WS() { return WS; } };
+window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects, touch, get LX() { return LX; }, get MN() { return MN; }, get HOME() { return HOME; }, get WS() { return WS; } };
