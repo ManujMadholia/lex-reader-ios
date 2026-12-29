@@ -8,7 +8,11 @@
     addListener() {}, takePending: () => ok({ items: [] }), names: () => ok({ docs: { 'd:sample': 'Sample Contract Law.pdf' }, folders: {} }),
     appRead: ({ name }) => ok({ text: store['app:' + name] ?? null }),
     appWrite: ({ name, text }) => { store['app:' + name] = text; save(); return ok({}); },
-    dictInfo: () => ok({ error: 'No dictionary in test harness' }), refreshDictionary: () => ok({ error: 'none' }), dictQuery: () => ok({ rows: [] }),
+    ...(() => { // real lookups when serve.mjs was started with LEX_DICT=<law_dictionaries.sqlite>
+      const query = ({ sql, params = [] }) => fetch('/dict', { method: 'POST', body: JSON.stringify({ sql, params }) }).then(r => (r.ok ? r.json() : { rows: [] }));
+      const info = () => query({ sql: 'SELECT count(*) AS n FROM entries' }).then(r => (r.rows[0] ? { count: r.rows[0].n, name: 'Built-in', builtin: true, hasBuiltin: true } : { error: 'No dictionary in test harness' }));
+      return { dictInfo: info, refreshDictionary: info, useBuiltinDictionary: info, dictQuery: query };
+    })(),
     docInfo: ({ id }) => fetch(docs[id].path, { method: 'HEAD' }).then(r => ({ name: docs[id].name, size: +r.headers.get('content-length'), mtime: 0, path: docs[id].path })),
     sidecarRead: ({ id }) => ok({ text: store['side:' + id] ?? null, file: 'mock' }),
     sidecarWrite: ({ id, text }) => { store['side:' + id] = text; save(); return ok({ file: 'mock' }); },

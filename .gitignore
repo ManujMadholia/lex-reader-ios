@@ -3,3 +3,4 @@ www/
 *.ipa
 .DS_Store
 tests/tmp/
+*.sqlite
