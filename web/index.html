@@ -103,7 +103,7 @@
     <div id="welcome">
       <h1>Lex Reader</h1>
       <p class="muted">Open a PDF from the Files app (Google Drive, iCloud Drive, On My iPhone).</p>
-      <button id="welcomeOpen" class="primary">Open PDF…</button> <button id="welcomeBooks">Set a books folder…</button>
+      <button id="welcomeOpen" class="primary">Open PDF…</button> <button id="welcomeDrive">Google Drive…</button> <button id="welcomeBooks">Set a books folder…</button>
       <div id="recent"></div>
       <div id="welcomeDict" class="muted small"></div>
       <div class="tips muted small">
@@ -156,11 +156,11 @@
 </main>
 <svg id="lxLinks" aria-hidden="true"></svg>
 
-<footer id="status"><span id="statusText">Ready</span><span class="grow"></span><span id="saveState"></span></footer>
+<footer id="status"><span id="statusText">Ready</span><span class="grow"></span><span id="saveState"></span><button id="driveState" class="driveState hidden"></button></footer>
 
 <div id="pop" class="hidden"></div>
 <div id="modal" class="hidden"><div class="modalBox"><div id="modalBody"></div></div></div>
-<div id="busy" class="hidden"><div class="busyBox"><div class="spinner"></div><span id="busyText">Working…</span></div></div>
+<div id="busy" class="hidden"><div class="busyBox"><div class="spinner"></div><span id="busyText">Working…</span><button id="busyCancel" class="hidden">Cancel</button></div></div>
 
 <script src="capacitor.js"></script>
 <script src="ios-bridge.js"></script>

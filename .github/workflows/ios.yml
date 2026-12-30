@@ -44,6 +44,8 @@ jobs:
           npm ci
           npm run build:web
           npx cap sync ios
+      - name: Start the Google Drive tests (they run beside the build; the result is checked after it)
+        run: nohup bash tests/native/run.sh "$RUNNER_TEMP" > "$RUNNER_TEMP/drive-test.log" 2>&1 < /dev/null &
       - name: Build number
         run: echo "BUILD_NUMBER=$(( GITHUB_RUN_NUMBER + 10 ))" >> "$GITHUB_ENV"
 
@@ -56,6 +58,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$RUNNER_TEMP/unsigned.xcarchive/Products/Applications/App.app" "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/LexReader-unsigned.ipa" Payload)
+      - name: Google Drive test result
+        run: |
+          for i in $(seq 60); do [ -f "$RUNNER_TEMP/drive-test.exit" ] && break; sleep 2; done
+          cat "$RUNNER_TEMP/drive-test.log"
+          [ "$(cat "$RUNNER_TEMP/drive-test.exit")" = 0 ]
       - uses: actions/upload-artifact@v4
         with:
           name: LexReader-unsigned-ipa

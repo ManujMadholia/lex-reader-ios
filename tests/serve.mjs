@@ -11,6 +11,10 @@ http.createServer((req, res) => {
       catch (e) { res.writeHead(500); res.end(String(e)); }
     }); return;
   }
+  if (req.url.startsWith('/copy?') && req.method === 'POST') { // tests/tmp files standing in for Google Drive and the local copy
+    const p = new URL(req.url, 'http://x').searchParams, at = n => path.join(root, 'tests/tmp', path.basename(p.get(n)));
+    fs.copyFileSync(at('from'), at('to')); return res.end('ok');
+  }
   let u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let f = u.startsWith('/tests/') ? path.join(root, u) : path.join(root, 'www', u === '/' ? 'index.html' : u);
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }

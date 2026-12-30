@@ -484,3 +484,26 @@ body.night .mn-layer { filter: invert(.92) hue-rotate(180deg); }
 body.ws-touch #mnBar button { min-height: 40px; padding: 4px 11px; }
 #pop#pop:has([data-act=snippet]), #pop#pop:has([data-act=tomargin]) { width: 590px; max-width: 96vw; }
 @media (max-width: 640px) { #pop .pbar { flex-wrap: wrap; } }
+
+/* Google Drive (drive.js) */
+.gd { width: min(620px, 88vw); }
+.gdHead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.gd .gdTabs { padding: 0; }
+.gdPath { padding: 2px 2px 6px; overflow-wrap: anywhere; }
+.gdPath a { color: var(--accent); cursor: pointer; padding: 6px 0; }
+.gdList { height: 48vh; max-height: 48vh; border-top: 1px solid var(--line); }
+.gdList a span { min-width: 0; overflow-wrap: anywhere; }
+.gdList a small { white-space: nowrap; }
+.gdList a.on { background: var(--accent-soft); }
+.gdTick { display: inline-block; width: 15px; height: 15px; margin-right: 8px; vertical-align: -2px; border: 1.5px solid var(--muted); border-radius: 50%; }
+.gdList a.on .gdTick { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 45%, transparent 50%); }
+.gdErr { color: #b3261e; min-height: 1.3em; white-space: pre-wrap; }
+body.night .gdErr { color: #ffb4ab; }
+.gdAcct { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.gdAcct.hidden { display: none; }
+.gdFrom { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 4px; }
+#busyCancel { margin-left: 8px; }
+.driveState { display: inline-flex; align-items: center; gap: 5px; min-height: 0; margin-left: 12px; padding: 0 6px; border: none; background: none; color: inherit; font-size: inherit; }
+.driveState.hidden { display: none; }
+.driveState svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.driveState.offline, .driveState.signin, .driveState.conflict, .driveState.readonly, .driveState.error { color: var(--accent); font-weight: 600; }

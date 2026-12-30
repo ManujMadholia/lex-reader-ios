@@ -33,11 +33,11 @@ export function setupHome(ctx) {
     el.innerHTML = `<div class="hwrap">
       <div class="hhead"><h1>Projects</h1><span class="grow"></span>
         ${ctx.hasDoc() ? '<button class="hback" data-h="back">Back to the PDF</button>' : ''}
-        <button data-h="pdf">Open a PDF…</button><button class="accent" data-h="new">+ New project</button></div>
+        <button data-h="pdf">Open a PDF…</button>${ctx.openDrive ? '<button data-h="drive">Google Drive…</button>' : ''}<button class="accent" data-h="new">+ New project</button></div>
       ${list.length ? `<div class="pgrid"><button class="ptile pnew" data-h="new"><div class="pcover"><span>+</span></div><div class="pname">New project</div><div class="pmeta">From PDFs or a folder</div></button>${tiles}</div>`
         : `<div class="hempty"><div class="hicon">＋</div><h2>Create your first project</h2>
            <p>A project keeps one or more PDFs together with your highlights, excerpts, notes and mind map, like a LiquidText project or a MarginNote notebook.</p>
-           <div class="row"><button class="accent" data-h="files">Choose PDFs…</button><button data-h="folder">Use a folder of PDFs…</button></div></div>`}
+           <div class="row"><button class="accent" data-h="files">Choose PDFs…</button><button data-h="folder">Use a folder of PDFs…</button>${ctx.openDrive ? '<button data-h="fromdrive">From Google Drive…</button>' : ''}</div></div>`}
       ${recent.length ? `<h3>Recent PDFs</h3><div class="hrecent">${recent.map(r => `<button data-path="${esc(r.path)}" title="${esc(r.path)}">${esc(ctx.bookTitle(r.name))}</button>`).join('')}</div>` : ''}
       <div class="hfoot muted small">${esc(ctx.tips || '')}</div>
       ${ctx.version ? `<div class="hver muted small">Lex Reader ${esc(ctx.version)}</div>` : ''}</div>`;
@@ -45,8 +45,8 @@ export function setupHome(ctx) {
   async function pickNew() {
     const r = await ctx.modal(`<div style="min-width:min(420px,86vw)"><b>New project</b>
       <p class="muted small">Start it from PDFs you pick, or from a folder: every PDF in the folder joins the project.</p>
-      <div class="row"><button id="hnFiles" class="primary">Choose PDFs…</button><button id="hnFolder">Use a folder…</button><span class="grow"></span><button id="hnC">Cancel</button></div></div>`,
-      (m, done) => { m.querySelector('#hnFiles').onclick = () => done('files'); m.querySelector('#hnFolder').onclick = () => done('folder'); m.querySelector('#hnC').onclick = () => done(null); });
+      <div class="row"><button id="hnFiles" class="primary">Choose PDFs…</button><button id="hnFolder">Use a folder…</button>${ctx.openDrive ? '<button id="hnDrive">Google Drive…</button>' : ''}<span class="grow"></span><button id="hnC">Cancel</button></div></div>`,
+      (m, done) => { m.querySelector('#hnFiles').onclick = () => done('files'); m.querySelector('#hnFolder').onclick = () => done('folder'); m.querySelector('#hnDrive')?.addEventListener('click', () => done('drive')); m.querySelector('#hnC').onclick = () => done(null); });
     if (r) { await ctx.create(r); }
   }
   el.addEventListener('click', async e => {
@@ -57,6 +57,8 @@ export function setupHome(ctx) {
     const h = b.dataset.h;
     if (h === 'back') hide();
     if (h === 'pdf') ctx.openPdf();
+    if (h === 'drive') ctx.openDrive();
+    if (h === 'fromdrive') ctx.create('drive');
     if (h === 'new') pickNew();
     if (h === 'files' || h === 'folder') ctx.create(h);
   });
