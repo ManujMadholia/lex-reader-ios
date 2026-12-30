@@ -44,6 +44,13 @@ jobs:
           npm ci
           npm run build:web
           npx cap sync ios
+      - name: Test the Google Drive code against a stand-in Drive server
+        run: |
+          swiftc -o "$RUNNER_TEMP/drive-test" ios/App/App/LexDrive.swift tests/native/main.swift
+          node tests/fake-drive.mjs &
+          sleep 2
+          "$RUNNER_TEMP/drive-test"
+          kill %1
       - name: Build number
         run: echo "BUILD_NUMBER=$(( GITHUB_RUN_NUMBER + 10 ))" >> "$GITHUB_ENV"
 

@@ -3,9 +3,10 @@ import UIKit
 import Capacitor
 import UniformTypeIdentifiers
 import SQLite3
+import AuthenticationServices
 
 // Lex Reader for iOS: native side.
-// Everything native lives in this one file so the Xcode project needs no extra file references.
+// Google Drive (sign-in tokens, download, upload) is in LexDrive.swift; the plugin methods for it are at the end of this file.
 // - LexBridgeViewController registers the LexFiles plugin with Capacitor.
 // - LexFilesPlugin gives the web UI (the same UI as the Windows app) access to:
 //   PDFs picked in the Files app (Google Drive, iCloud, On My iPhone) through security-scoped bookmarks,
@@ -95,7 +96,15 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
         CAPPluginMethod(name: "exportText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openExternal", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "copyText", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "takePending", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "takePending", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "driveStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "driveSignIn", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "driveSignOut", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "driveList", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "driveUpload", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "driveTakeRemote", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "driveCancel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "driveClear", returnType: CAPPluginReturnPromise)
     ]
 
     private let io = DispatchQueue(label: "lexreader.io", qos: .userInitiated)
@@ -105,6 +114,8 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
     private var pickerMode = ""
     private var db: OpaquePointer?
     private var dbError: String?
+    private lazy var drive = LexDrive(dir: supportDir.appendingPathComponent("drive", isDirectory: true))
+    private var signInSession: ASWebAuthenticationSession?
 
     // MARK: setup
 
@@ -126,6 +137,7 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
     @objc override public func load() {
         if let d = try? Data(contentsOf: registryFile), let r = try? JSONDecoder().decode(LexRegistry.self, from: d) { registry = r }
         NotificationCenter.default.addObserver(self, selector: #selector(incomingArrived), name: LexIncoming.note, object: nil)
+        _ = drive      // created here once, before any call can come in on another thread
         io.async { self.openDb() }
     }
 
@@ -170,12 +182,14 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
         return parts.joined(separator: "/")
     }
 
-    /// Document ids: "d:<uuid>" is a single file picked in Files; "f:<folderId>/<relative path>" is a file inside a connected folder.
+    /// Document ids: "d:<uuid>" is a single file picked in Files; "f:<folderId>/<relative path>" is a file inside a connected folder;
+    /// "g:<Drive file id>" is a Google Drive file, read from its local copy (LexDrive).
     private func docURL(_ id: String) throws -> URL {
         if id.hasPrefix("d:") {
             guard let item = registry.docs[id] else { throw LexError.msg("This file is no longer known to Lex Reader. Open it again from Files.") }
             return try resolve(id, item)
         }
+        if id.hasPrefix("g:") { return try drive.localURL(String(id.dropFirst(2))) }
         if id.hasPrefix("f:") {
             let rest = String(id.dropFirst(2))
             guard let slash = rest.firstIndex(of: "/") else { throw LexError.msg("bad id") }
@@ -327,6 +341,7 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
         io.async {
             var docs: [String: String] = [:]
             for (k, v) in self.registry.docs { docs[k] = v.name }
+            for (k, v) in self.drive.names { docs["g:" + k] = v }
             var folders: [String: String] = [:]
             for (k, v) in self.registry.folders { folders[k] = v.name }
             call.resolve(["docs": docs, "folders": folders])
@@ -335,6 +350,7 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
 
     @objc func docInfo(_ call: CAPPluginCall) {
         let id = call.getString("id") ?? ""
+        if id.hasPrefix("g:") { return driveDocInfo(id, call) }
         io.async {
             do {
                 let url = try self.docURL(id)
@@ -368,6 +384,7 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
                         if size != expected {
                             throw LexError.msg("The PDF changed since it was opened (size \(size), expected \(expected)). Reopen it and save again.")
                         }
+                        if id.hasPrefix("g:") { self.drive.markPending(String(id.dropFirst(2))) }
                         let fh = try FileHandle(forWritingTo: u)
                         try fh.seekToEnd()
                         try fh.write(contentsOf: tail)
@@ -717,5 +734,138 @@ public class LexFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelega
             }
             call.resolve(["items": out])
         }
+    }
+
+    // MARK: Google Drive (see LexDrive.swift)
+
+    private func fileId(_ call: CAPPluginCall) -> String {
+        let id = call.getString("id") ?? ""
+        return id.hasPrefix("g:") ? String(id.dropFirst(2)) : id
+    }
+
+    private func progress(_ id: String) -> (Int64, Int64) -> Void {
+        return { [weak self] done, total in self?.notifyListeners("driveProgress", data: ["id": "g:" + id, "done": Double(done), "total": Double(total)]) }
+    }
+
+    /// Codes the web UI acts on; the message is shown to the person.
+    private func reject(_ call: CAPPluginCall, _ error: Error) {
+        var code = "error"
+        if let e = error as? DriveError {
+            switch e {
+            case .signIn: code = "signin"
+            case .cancelled: code = "cancelled"
+            case .offline: code = "offline"
+            case .msg: break
+            }
+        }
+        call.reject(error.localizedDescription, code)
+    }
+
+    private func driveStatusDict() -> [String: Any] {
+        ["signedIn": drive.signedIn, "clientId": drive.clientId ?? "", "email": drive.email ?? "",
+         "pending": drive.pending.map { "g:" + $0 }, "cacheBytes": drive.cacheBytes]
+    }
+
+    @objc func driveStatus(_ call: CAPPluginCall) {
+        io.async { call.resolve(self.driveStatusDict()) }
+    }
+
+    @objc func driveSignIn(_ call: CAPPluginCall) {
+        guard let cid = LexDrive.cleanClientId(call.getString("clientId") ?? "") else {
+            return call.reject("That is not a Google client ID. It ends in .apps.googleusercontent.com", "clientid")
+        }
+        let verifier = LexDrive.random(), state = LexDrive.random()
+        let url = drive.signInURL(clientId: cid, verifier: verifier, state: state)
+        DispatchQueue.main.async {
+            // Google's own page in the system sign-in sheet. The redirect scheme needs no entry in Info.plist here,
+            // and Google never sees the app's bundle id, so it doesn't matter that Sideloadly changes it.
+            let s = ASWebAuthenticationSession(url: url, callbackURLScheme: LexDrive.scheme(cid)) { back, err in
+                self.signInSession = nil
+                guard let back = back else {
+                    if (err as? ASWebAuthenticationSessionError)?.code == .canceledLogin { call.resolve(["cancelled": true]) }
+                    else { call.reject(err?.localizedDescription ?? "Sign-in failed") }
+                    return
+                }
+                Task {
+                    do {
+                        try await self.drive.finishSignIn(callback: back, clientId: cid, verifier: verifier, state: state)
+                        call.resolve(self.driveStatusDict())
+                    } catch { self.reject(call, error) }
+                }
+            }
+            s.presentationContextProvider = self
+            self.signInSession = s
+            if !s.start() { self.signInSession = nil; call.reject("The sign-in page could not be opened.") }
+        }
+    }
+
+    @objc func driveSignOut(_ call: CAPPluginCall) {
+        Task { await self.drive.signOut(); call.resolve(self.driveStatusDict()) }
+    }
+
+    @objc func driveList(_ call: CAPPluginCall) {
+        let q = call.getString("q") ?? "", order = call.getString("orderBy") ?? "folder,name_natural", page = call.getString("pageToken")
+        Task {
+            do {
+                let r = try await self.drive.list(q: q, orderBy: order, pageToken: page)
+                var out: [String: Any] = ["items": r.items]
+                if let n = r.next { out["next"] = n }
+                call.resolve(out)
+            } catch { self.reject(call, error) }
+        }
+    }
+
+    private func driveDocInfo(_ id: String, _ call: CAPPluginCall) {
+        let fid = String(id.dropFirst(2))
+        Task {
+            do {
+                let p = try await self.drive.prepare(fid, progress: self.progress(fid))
+                let url = try self.docURL(id), a = try self.attrs(url), e = self.drive.entry(fid)
+                var out: [String: Any] = ["name": e?.name ?? "Untitled.pdf", "size": a.size, "mtime": a.mtime, "path": url.path,
+                                          "pending": e?.pending ?? false, "readOnly": e?.readOnly ?? false, "replaced": p.replaced]
+                if let n = p.note { out["note"] = n }
+                call.resolve(out)
+            } catch { self.reject(call, error) }
+        }
+    }
+
+    @objc func driveUpload(_ call: CAPPluginCall) {
+        let fid = fileId(call)
+        DispatchQueue.main.async {
+            // lets an upload finish when the person leaves the app right after saving
+            var bg = UIBackgroundTaskIdentifier.invalid
+            let end = { DispatchQueue.main.async { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid } } }
+            bg = UIApplication.shared.beginBackgroundTask(withName: "Drive upload", expirationHandler: { end() })
+            Task {
+                do { call.resolve(["state": try await self.drive.upload(fid).rawValue]) } catch { self.reject(call, error) }
+                end()
+            }
+        }
+    }
+
+    @objc func driveTakeRemote(_ call: CAPPluginCall) {
+        let fid = fileId(call)
+        Task {
+            do { try await self.drive.takeRemote(fid, progress: self.progress(fid)); call.resolve() } catch { self.reject(call, error) }
+        }
+    }
+
+    @objc func driveCancel(_ call: CAPPluginCall) {
+        drive.cancelDownload(fileId(call))
+        call.resolve()
+    }
+
+    @objc func driveClear(_ call: CAPPluginCall) {
+        let keep = call.getString("keep") ?? ""
+        io.async {
+            self.drive.clearCache(keep: keep.hasPrefix("g:") ? String(keep.dropFirst(2)) : nil)
+            call.resolve(self.driveStatusDict())
+        }
+    }
+}
+
+extension LexFilesPlugin: ASWebAuthenticationPresentationContextProviding {
+    public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        bridge?.viewController?.view.window ?? ASPresentationAnchor()
     }
 }

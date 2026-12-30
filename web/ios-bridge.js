@@ -130,7 +130,7 @@
     const t = await backupRead('settings.json'); if (!t) return;
     try {
       const old = JSON.parse(t);
-      for (const k of ['dictOrder', 'author', 'color', 'night']) if (old[k] !== undefined) settings[k] = old[k];
+      for (const k of ['dictOrder', 'author', 'color', 'night', 'driveClientId']) if (old[k] !== undefined) settings[k] = old[k];
       // reading positions are kept by book name, so they still match after a reinstall
       settings.namedPositions = { ...(old.namedPositions || {}), ...(settings.namedPositions || {}) };
     } catch {}
@@ -175,6 +175,20 @@
   }
   L.addListener('incoming', () => drainIncoming());
 
+  // ---------- Google Drive (documents "g:<file id>"; see drive.js and LexDrive.swift) ----------
+  const driveListeners = [];
+  const driveEvent = ev => driveListeners.forEach(cb => cb(ev));
+  L.addListener('driveProgress', ev => driveEvent({ type: 'progress', ...ev }));
+  const isDrive = id => String(id || '').startsWith('g:');
+  const replaced = new Set();   // Drive files whose local copy was exchanged for a newer one since their notes were read
+  async function driveSync(id) {
+    driveEvent({ type: 'sync', id, state: 'uploading' });
+    try {
+      const { state } = await L.driveUpload({ id });
+      if (state !== 'busy') driveEvent({ type: 'sync', id, state }); // busy: the upload already running reports its own end
+    } catch (e) { driveEvent({ type: 'sync', id, state: ['offline', 'signin'].includes(e.code) ? e.code : 'error', message: e.message }); }
+  }
+
   // base64 for appendPdf (only the small appended tail goes over the bridge, never the whole PDF)
   function toB64(u8) {
     let s = '';
@@ -207,6 +221,11 @@
       names.docs[id] = r.name;
       const named = settings.namedPositions?.[backupKey(r.name)];
       if (named && !settings.positions[id]) settings.positions[id] = named;
+      if (isDrive(id)) {
+        if (r.replaced) replaced.add(id);
+        driveEvent({ type: 'opened', id, note: r.note, pending: r.pending, readOnly: r.readOnly });
+        if (r.pending) driveSync(id);   // a save that has not reached Drive yet
+      }
       return { name: r.name, size: r.size, mtime: r.mtime, url: Cap.convertFileSrc(r.path), path: id };
     },
     async appendPdf(id, size, tail) { return L.appendPdf({ id, expectedSize: size, data: toB64(tail) }); },
@@ -219,6 +238,8 @@
         if (text) file = 'notes repository backup';
       }
       let data = null; try { data = text ? JSON.parse(text) : null; } catch {}
+      // deletions waiting to be written point at objects of the old file; in a new version those numbers can mean something else
+      if (replaced.delete(id) && data) data.removed = [];
       return { data, file };
     },
     async notesWrite(id, data) {
@@ -295,6 +316,15 @@
     async booksList(rel) { return (await L.folderList({ id: settings.books.id, rel: rel || '' })).items; },
     booksDocId(rel) { return `f:${settings.books.id}/${rel}`; },
     docKey: name => backupKey(name),
+    driveStatus: () => L.driveStatus(),
+    driveSignIn: clientId => L.driveSignIn({ clientId }),
+    driveSignOut: () => L.driveSignOut(),
+    async driveList(o) { const r = await L.driveList(o); r.items.forEach(f => { if (!f.dir) names.docs['g:' + f.id] = f.name; }); return r; },
+    driveClear: keep => L.driveClear({ keep: keep || '' }),
+    driveCancel: id => L.driveCancel({ id }),
+    async driveTakeRemote(id) { await L.driveTakeRemote({ id }); replaced.add(id); },
+    driveSync,
+    onDrive(cb) { driveListeners.push(cb); },
     async pickPdfFiles() {
       const r = await L.pickPdfs();
       if (r.cancelled) return [];

@@ -14,6 +14,7 @@ const EDITOR_PREFIX = 'pdfjs_internal_editor_';
 let LX = null; // collapse, link lines, margin comments (liquid.js)
 let MN = null; // notes in the PDF's own notes column (margin.js)
 let HOME = null; // projects home (home.js)
+let GD = null; // Google Drive (drive.js)
 let WS = null; // workspace (set up near the end, see workspace.js)
 
 // ---------------- state ----------------
@@ -43,7 +44,7 @@ linkService.setViewer(viewer);
 
 // ---------------- small UI helpers ----------------
 function status(t) { $('#statusText').textContent = t; }
-function busy(t) { $('#busyText').textContent = t; $('#busy').classList.toggle('hidden', !t); }
+function busy(t) { $('#busyCancel').classList.add('hidden'); $('#busyText').textContent = t; $('#busy').classList.toggle('hidden', !t); }
 function modal(html, onReady) {
   return new Promise(resolve => {
     $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden');
@@ -86,7 +87,13 @@ async function openFile(path, { keepView = false, page = null } = {}) {
   const token = ++S.loadToken;
   hidePop();
   let info;
-  try { info = await api.fileInfo(path); } catch (e) { await alertBox('Could not open file:\n' + path + '\n\n' + e.message); return; }
+  try { info = await api.fileInfo(path); } catch (e) {
+    if (token === S.loadToken) busy('');
+    if (e.code === 'cancelled') { status('Download cancelled'); return; }
+    if (e.code === 'signin') { if (await GD.signIn()) return openFile(path, { keepView, page }); return; }
+    await alertBox('Could not open file:\n' + api.displayName(path) + '\n\n' + e.message); return;
+  }
+  if (token !== S.loadToken) return;   // another PDF was opened during the download
   const prevView = keepView && S.doc ? { scale: viewer.currentScaleValue, top: container.scrollTop, left: container.scrollLeft } : null;
   busy(keepView ? 'Reloading…' : 'Opening ' + info.name + '…');
   const task = pdfjsLib.getDocument({
@@ -103,7 +110,7 @@ async function openFile(path, { keepView = false, page = null } = {}) {
   if (token !== S.loadToken) { doc.destroy(); return; }
   const old = S.doc;
   const samePath = S.path === path;
-  S.doc = doc; S.path = path; S.info = info;
+  S.doc = doc; S.path = path; S.info = info; GD?.draw();
   if (!samePath) S.repoSynced = false;
   api.currentFile(path);
   S.scanned = new Set();
@@ -144,7 +151,33 @@ async function openFile(path, { keepView = false, page = null } = {}) {
   if (S.project && S.notesMode === 'project') renderProjectNotes();
   container.focus();
 }
+async function openFromDrive() { const [f] = await GD.browse(); if (f) openFile(f.id); }
+// Google Drive has a newer version than the one this iPad's saved copy came from: start from that version,
+// put the highlights and notes that it lacks into it, and upload the result.
+async function combineWithDrive(path) {
+  busy('Combining…');
+  try {
+    // the notes file is the source: bring it up to date first
+    await api.notesWrite(path, sidecarData());
+    await api.driveTakeRemote(path);
+  } catch (e) { busy(''); await alertBox('Could not combine the two versions. Nothing was changed.\n\n' + e.message); return; }
+  if (S.path === path) S.path = null;    // read the notes file again
+  await openFile(path);
+  if (S.path !== path) return;
+  for (const a of S.annots) a.assumeSynced = false;
+  for (const n of new Set(S.annots.map(a => a.page))) await scanPage(n);
+  await saveToPdf();
+}
 async function chooseAndOpen() {
+  await GD.refresh();
+  if (GD.status.signedIn) {
+    const w = await modal(`<div style="min-width:min(380px,86vw)"><b>Open a PDF from</b><div class="gdFrom"><button data-w="drive" class="primary">Google Drive</button>${S.settings.books?.id ? `<button data-w="books">Books folder: ${esc(S.settings.books.name)}</button>` : ''}<button data-w="files">Files app</button></div><div class="row"><button data-w="">Cancel</button></div></div>`,
+      (el, done) => el.querySelectorAll('[data-w]').forEach(b => b.onclick = () => done(b.dataset.w)));
+    if (w === 'drive') return openFromDrive();
+    if (w === 'books') return browseBooks('');
+    if (w === 'files') return pickFromFiles();
+    return;
+  }
   if (S.settings.books?.id) return browseBooks('');
   const files = await api.openDialog();
   if (files.length) openFile(files[files.length - 1]);
@@ -391,12 +424,13 @@ function newId() { return crypto.randomUUID(); }
 function annotsOnPage(n) { return S.annots.filter(a => a.page === n); }
 function hasUnsaved() { return S.removed.length > 0 || S.annots.some(a => !a.synced && !(a.pdfRef && !S.scanned.has(a.page) && a.assumeSynced)); }
 function changed(a) { a.modified = new Date().toISOString(); a.synced = false; a.assumeSynced = false; }
+const sidecarData = () => ({
+  app: 'Lex Reader', format: 1, pdf: S.info?.name, pdfSize: S.info?.size, updated: new Date().toISOString(),
+  annotations: S.annots.map(({ synced, assumeSynced, _mn, ...a }) => a), removed: S.removed,
+});
 const writeSidecar = debounce(async () => {
   if (!S.path) return;
-  const data = {
-    app: 'Lex Reader', format: 1, pdf: S.info?.name, pdfSize: S.info?.size, updated: new Date().toISOString(),
-    annotations: S.annots.map(({ synced, assumeSynced, _mn, ...a }) => a), removed: S.removed,
-  };
+  const data = sidecarData();
   try { const r = await api.notesWrite(S.path, data); S.sidecarFile = r.file; } catch (e) { status('Could not write notes file: ' + e.message); }
   syncRepo();
 }, 400);
@@ -1242,7 +1276,7 @@ async function makeProject(r) {
     files = f.files; folderName = f.name; folders = ['.'];
     where = { kind: 'folder', fid: f.fid, rel: api.docKey(r.name || f.name) + '.lexproject.json' };
   } else {
-    files = await api.pickPdfFiles(); if (!files.length) return;
+    files = r.make === 'drive' ? await GD.browse({ pick: true }) : await api.pickPdfFiles(); if (!files.length) return;
   }
   const p = {
     format: 'lex-project/1', id: newId(), name: r.name || folderName || bookTitle(files[0].name), created: now(), updated: now(),
@@ -1279,13 +1313,14 @@ function renderProjectBar() {
   }
   const inProj = !!projDocOf(S.path);
   box.innerHTML = `<div class="pjHead"><b>${esc(p.name)}</b><span class="muted small">${p.documents.length} PDF${p.documents.length === 1 ? '' : 's'} · ${p.notes.length} note${p.notes.length === 1 ? '' : 's'}</span></div>
-    <div class="pjBtns"><button data-a="files" class="primarySm">Add PDFs…</button><button data-a="folder" class="primarySm">Add folder…</button>${S.path && !inProj ? '<button data-a="this" class="primarySm">Add this PDF</button>' : ''}</div>
+    <div class="pjBtns"><button data-a="files" class="primarySm">Add PDFs…</button><button data-a="folder" class="primarySm">Add folder…</button><button data-a="drive" class="primarySm">Add from Drive…</button>${S.path && !inProj ? '<button data-a="this" class="primarySm">Add this PDF</button>' : ''}</div>
     <div class="pjBtns small"><button data-a="rename">Rename</button><button data-a="close">Close</button><button data-a="home">All projects</button></div>
     <div class="pjDocs">${p.documents.map(d => { const ok = !!d.locators?.ios; return `<div class="pjDoc${d.locators?.ios === S.path ? ' current' : ''}${ok ? '' : ' missing'}" data-id="${d.id}" title="${ok ? esc(d.name) : 'Not on this iPad yet: tap to find it'}"><span class="pjName">${esc(bookTitle(d.name))}</span>${ok ? '<button data-remove title="Remove from project (the file is not deleted)">×</button>' : '<button data-relink>Find…</button>'}</div>`; }).join('')}</div>`;
   box.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
     const a = b.dataset.a;
     if (a === 'files') { const files = await api.pickPdfFiles(); addDocs(p, files); saveProject(); renderProjectBar(); if (files[0]) openFile(files[0].id); }
     if (a === 'folder') await addFolderTo(p);
+    if (a === 'drive') { const files = await GD.browse({ pick: true }); if (files.length) { addDocs(p, files); saveProject(); renderProjectBar(); openFile(files[0].id); } }
     if (a === 'this') { p.documents.push(docEntry({ id: S.path, name: S.info.name })); saveProject(); renderProjectBar(); }
     if (a === 'close') { closeProject(); HOME.show(); }
     if (a === 'home') HOME.show();
@@ -1490,12 +1525,16 @@ function studyMenu() {
 }
 $('#btnAutoExcerpt').onclick = () => { S.settings.autoExcerpt = !S.settings.autoExcerpt; api.settingsSet({ autoExcerpt: S.settings.autoExcerpt }); studyMenu(); status(S.settings.autoExcerpt ? 'Auto-excerpt on: selected text goes straight onto the workspace as a card.' : 'Auto-excerpt off.'); };
 $('#btnChapters').onclick = () => { S.settings.chapterMap = S.settings.chapterMap === false; api.settingsSet({ chapterMap: S.settings.chapterMap }); studyMenu(); status(S.settings.chapterMap ? 'New excerpts are filed under their chapter in the outline and mind map.' : 'New excerpts are no longer filed by chapter.'); };
+const { setupDrive } = await import('./drive.js');
+GD = setupDrive({ $, esc, S, modal, alertBox, busy, status, api, combine: id => combineWithDrive(id) });
+$('#welcomeDrive').onclick = () => openFromDrive();
 const { setupHome } = await import('./home.js');
 HOME = setupHome({
-  version: 'iPad 0.15.0',
+  version: 'iPad 0.16.0',
   $, esc, bookTitle, modal,
   hasDoc: () => !!S.doc,
   openPdf: () => chooseAndOpen(),
+  openDrive: () => openFromDrive(),
   list: async () => (await api.projectsList()).map(p => ({ key: p.id, name: p.name, updated: p.updated, documents: p.documents, notes: p.notes, current: S.project?.id === p.id })),
   open: async key => { const p = S.project?.id === key ? S.project : await api.projectLoad(key); if (p) openProject(p); else alertBox('Could not open this project.'); },
   create: kind => makeProject({ make: kind, name: '' }),
@@ -1540,6 +1579,7 @@ if (init.file) {
   if (S.settings.currentProject) { const p = await api.projectLoad(S.settings.currentProject); if (p) openProject(p, { open: false }); }
   openFile(init.file, { page: init.page });
 } else HOME.show();
+GD.syncAll();   // uploads left over from last time
 if (!S.settings.repo && !S.settings.repoSkipped) repoSetup(true);
 if (S.settings.workspace !== false && innerWidth >= 900) WS.show(true, S.project ? (S.settings.wsMode || 'notes') : 'notes');
-window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects, touch, get LX() { return LX; }, get MN() { return MN; }, get HOME() { return HOME; }, get WS() { return WS; } };
+window.__lex = { S, viewer, buildProjectNote, openFile, saveToPdf, createFromSelection, eventBus, selectionToPageRects, touch, get GD() { return GD; }, get LX() { return LX; }, get MN() { return MN; }, get HOME() { return HOME; }, get WS() { return WS; } };
